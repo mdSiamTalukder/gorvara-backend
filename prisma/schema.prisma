@@ -1,0 +1,984 @@
+// ==========================================
+// PRISMA CONFIGURATION
+// ==========================================
+
+generator client {
+  provider = "prisma-client"
+  output   = "../lib/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ==========================================
+// ENUMS
+// ==========================================
+
+enum CrmRole {
+  ADMIN
+  LANDLORD
+  TENANT
+  STAFF
+}
+
+enum CrmUnitStatus {
+  AVAILABLE
+  OCCUPIED
+  MAINTENANCE
+  RESERVED
+}
+
+enum CrmTenantStatus {
+  ACTIVE
+  INACTIVE
+  PENDING
+}
+
+enum CrmApplicationStatus {
+  DRAFT
+  SUBMITTED
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum CrmTenantRequestType {
+  MAINTENANCE
+  REPAIR
+  PLUMBING
+  ELECTRICAL
+  OTHER
+}
+
+enum CrmTenantRequestStatus {
+  SUBMITTED
+  IN_REVIEW
+  IN_PROGRESS
+  COMPLETED
+  REJECTED
+}
+
+enum CrmLeaseStatus {
+  DRAFT
+  ACTIVE
+  EXPIRED
+  TERMINATED
+}
+
+enum CrmInvoiceStatus {
+  DRAFT
+  UNPAID
+  PARTIALLY_PAID
+  PAID
+  OVERDUE
+  CANCELLED
+}
+
+enum CrmPaymentStatus {
+  PENDING
+  COMPLETED
+  FAILED
+  REFUNDED
+}
+
+enum CrmPaymentMethod {
+  CASH
+  BANK_TRANSFER
+  MOBILE_BANKING
+  CARD
+  CHEQUE
+  OTHER
+}
+
+enum CrmExpenseStatus {
+  PENDING
+  APPROVED
+  REJECTED
+  PAID
+}
+
+enum CrmExpenseCategory {
+  MAINTENANCE
+  UTILITIES
+  SALARY
+  TAX
+  INSURANCE
+  CLEANING
+  SECURITY
+  REPAIR
+  OTHER
+}
+
+enum CrmMaintenanceStatus {
+  OPEN
+  ASSIGNED
+  IN_PROGRESS
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum CrmMaintenancePriority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum MarketplaceListingType {
+  BUY
+  RENT
+}
+
+enum MarketplaceListingStatus {
+  DRAFT
+  PENDING
+  APPROVED
+  PUBLISHED
+  REJECTED
+  UNPUBLISHED
+  SOLD
+  RENTED
+}
+
+enum MarketplaceInquiryStatus {
+  NEW
+  CONTACTED
+  REPLIED
+  CLOSED
+}
+
+enum MarketplaceViewingStatus {
+  PENDING
+  CONFIRMED
+  COMPLETED
+  CANCELLED
+  REJECTED
+}
+
+enum MarketplaceImageProvider {
+  LEGACY
+  CLOUDINARY
+}
+
+// ==========================================
+// USER / AUTH
+// ==========================================
+
+model User {
+  id           String    @id @default(cuid())
+  email        String    @unique
+  name         String
+  passwordHash String
+  role         CrmRole
+  isActive     Boolean   @default(true)
+  lastLoginAt  DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  // Relations
+  landlord               CrmLandlord?
+  staff                  CrmStaff?
+  tenant                 CrmTenant?
+  expenses               CrmExpense[]
+  collections            CrmCollection[]
+  leaseTemplates         CrmLeaseTemplate[]
+  reports                CrmReport[]
+  sentCommunications     CrmCommunication[] @relation("CommunicationSender")
+  receivedCommunications CrmCommunication[] @relation("CommunicationReceiver")
+  maintenanceDocuments   CrmMaintenanceDocument[]
+
+  marketplaceListings          MarketplaceListing[]  @relation("MarketplaceListingSeller")
+  marketplaceInquiriesSent     MarketplaceInquiry[]  @relation("MarketplaceInquirySender")
+  marketplaceViewingsRequested MarketplaceViewing[]  @relation("MarketplaceViewingRequester")
+  marketplaceFavorites         MarketplaceFavorite[]
+
+  @@index([role, isActive])
+}
+
+// ==========================================
+// CRM TENANT
+// ==========================================
+
+model CrmTenant {
+  id        String          @id @default(cuid())
+  userId    String?         @unique
+  unitId    String?
+  name      String
+  email     String?
+  phone     String
+  address   String?
+  nid       String?
+  passport  String?
+  status    CrmTenantStatus @default(PENDING)
+  createdAt DateTime        @default(now())
+  updatedAt DateTime        @updatedAt
+
+  // Relations
+  user              User?                   @relation(fields: [userId], references: [id], onDelete: SetNull)
+  unit              CrmUnit?                @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  applications      CrmRentalApplication[]
+  documents         CrmDocument[]
+  requests          CrmTenantRequest[]
+  notifications     CrmTenantNotification[]
+  leases            CrmLease[]
+  invoices          CrmInvoice[]
+  householdMembers  CrmHouseholdMember[]
+  emergencyContacts CrmEmergencyContact[]
+  reminderSchedules CrmReminderSchedule[]
+  communications    CrmCommunication[]
+  maintenanceRequests CrmMaintenanceRequest[]
+
+  @@index([phone])
+  @@index([status])
+}
+
+// ==========================================
+// CRM LANDLORD
+// ==========================================
+model CrmLandlord {
+  id        String   @id @default(cuid())
+  userId    String?  @unique
+  name      String
+  email     String?
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user             User?                @relation(fields: [userId], references: [id], onDelete: SetNull)
+  properties       CrmProperty[]
+  staffAssignments CrmStaffAssignment[]
+
+  @@index([userId])
+}
+
+// ==========================================
+// CRM STAFF
+// ==========================================
+
+model CrmStaff {
+  id        String   @id @default(cuid())
+  userId    String?  @unique
+  name      String
+  email     String?
+  phone     String?
+  position  String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  user         User?                  @relation(fields: [userId], references: [id], onDelete: SetNull)
+  assignments  CrmStaffAssignment[]
+  maintenance  CrmMaintenanceRequest[]
+  notifications CrmStaffNotification[]
+  documents    CrmStaffDocument[]
+
+  @@index([userId])
+}
+
+// ==========================================
+// PROPERTY / UNIT
+// ==========================================
+
+model CrmProperty {
+  id          String   @id @default(cuid())
+  ownerId     String?
+  name        String
+  type        String?
+  address     String?
+  city        String?
+  country     String?
+  description String?  @db.Text
+  totalUnits  Int      @default(0)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  owner               CrmLandlord?             @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  units               CrmUnit[]
+  unitTypes           CrmUnitType[]
+  applications        CrmRentalApplication[]
+  marketplaceListings MarketplaceListing[]
+  leases              CrmLease[]
+  invoices            CrmInvoice[]
+  expenses            CrmExpense[]
+  staffAssignments    CrmStaffAssignment[]
+  maintenanceRequests CrmMaintenanceRequest[]
+  staffDocuments      CrmStaffDocument[]
+
+  @@index([ownerId])
+  @@index([isActive])
+  @@index([city])
+}
+
+model CrmUnit {
+  id         String        @id @default(cuid())
+  propertyId String
+  name       String
+  floor      String?
+  bedrooms   Int?
+  bathrooms  Int?
+  area       Float?
+  rent       Decimal       @db.Decimal(12, 2)
+  status     CrmUnitStatus @default(AVAILABLE)
+  createdAt  DateTime      @default(now())
+  updatedAt  DateTime      @updatedAt
+
+  // Relations
+  property            CrmProperty             @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  tenants             CrmTenant[]
+  applications        CrmRentalApplication[]
+  marketplaceListings MarketplaceListing[]
+  leases              CrmLease[]
+  maintenanceRequests CrmMaintenanceRequest[]
+  staffDocuments      CrmStaffDocument[]
+
+  @@unique([propertyId, name])
+  @@index([status])
+}
+
+model CrmUnitType {
+  id          String   @id @default(cuid())
+  propertyId  String?
+  name        String
+  description String?  @db.Text
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  property CrmProperty? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+
+  @@index([propertyId])
+  @@index([isActive])
+}
+
+// ==========================================
+// RENTAL APPLICATIONS
+// ==========================================
+
+model CrmRentalApplication {
+  id               String               @id @default(cuid())
+  tenantId         String?
+  listingId        String?
+  propertyId       String?
+  unitId           String?
+  applicantName    String
+  email            String?
+  mobile           String
+  currentAddress   String?
+  permanentAddress String?
+  occupation       String?
+  moveInDate       DateTime?
+  status           CrmApplicationStatus @default(DRAFT)
+  submittedAt      DateTime?
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
+
+  // Relations
+  tenant   CrmTenant?          @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  listing  MarketplaceListing? @relation(fields: [listingId], references: [id], onDelete: SetNull)
+  property CrmProperty?        @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  unit     CrmUnit?            @relation(fields: [unitId], references: [id], onDelete: SetNull)
+
+  @@unique([tenantId, listingId])
+  @@index([propertyId, status])
+  @@index([tenantId])
+  @@index([listingId, status])
+  @@index([tenantId, status])
+}
+
+// ==========================================
+// LEASE
+// ==========================================
+
+model CrmLease {
+  id          String         @id @default(cuid())
+  tenantId    String
+  propertyId  String
+  unitId      String
+  startDate   DateTime
+  endDate     DateTime?
+  monthlyRent Decimal        @db.Decimal(12, 2)
+  deposit     Decimal        @default(0) @db.Decimal(12, 2)
+  status      CrmLeaseStatus @default(DRAFT)
+  notes       String?        @db.Text
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+
+  // Relations
+  tenant   CrmTenant    @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  property CrmProperty  @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit     CrmUnit      @relation(fields: [unitId], references: [id], onDelete: Restrict)
+  invoices CrmInvoice[]
+
+  @@index([tenantId, status])
+  @@index([propertyId])
+  @@index([unitId])
+}
+
+model CrmLeaseTemplate {
+  id            String   @id @default(cuid())
+  name          String
+  description   String?  @db.Text
+  content       String   @db.Text
+  leaseDuration Int
+  isActive      Boolean  @default(true)
+  createdBy     String?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  creator User? @relation(fields: [createdBy], references: [id], onDelete: SetNull)
+
+  @@index([isActive])
+  @@index([createdBy])
+}
+
+// ==========================================
+// INVOICE / PAYMENT
+// ==========================================
+
+model CrmInvoice {
+  id            String           @id @default(cuid())
+  invoiceNumber String           @unique
+  tenantId      String
+  propertyId    String
+  leaseId       String?
+  title         String
+  description   String?          @db.Text
+  amount        Decimal          @db.Decimal(12, 2)
+  paidAmount    Decimal          @default(0) @db.Decimal(12, 2)
+  issueDate     DateTime         @default(now())
+  dueDate       DateTime
+  status        CrmInvoiceStatus @default(UNPAID)
+  notes         String?          @db.Text
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  // Relations
+  tenant            CrmTenant             @relation(fields: [tenantId], references: [id], onDelete: Restrict)
+  property          CrmProperty           @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  lease             CrmLease?             @relation(fields: [leaseId], references: [id], onDelete: SetNull)
+  payments          CrmPayment[]
+  collections       CrmCollection[]
+  reminderSchedules CrmReminderSchedule[]
+
+  @@index([tenantId, status])
+  @@index([propertyId, dueDate])
+  @@index([status, dueDate])
+}
+
+model CrmPayment {
+  id            String           @id @default(cuid())
+  invoiceId     String
+  amount        Decimal          @db.Decimal(12, 2)
+  method        CrmPaymentMethod
+  status        CrmPaymentStatus @default(COMPLETED)
+  transactionId String?
+  reference     String?
+  paidAt        DateTime         @default(now())
+  notes         String?          @db.Text
+  createdAt     DateTime         @default(now())
+  updatedAt     DateTime         @updatedAt
+
+  // Relations
+  invoice    CrmInvoice     @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  collection CrmCollection?
+
+  @@index([invoiceId, paidAt])
+  @@index([status])
+  @@index([transactionId])
+}
+
+// ==========================================
+// EXPENSES / COLLECTIONS
+// ==========================================
+
+model CrmExpense {
+  id          String             @id @default(cuid())
+  propertyId  String?
+  createdById String
+  title       String
+  description String?            @db.Text
+  category    CrmExpenseCategory @default(OTHER)
+  amount      Decimal            @db.Decimal(12, 2)
+  expenseDate DateTime           @default(now())
+  status      CrmExpenseStatus   @default(PENDING)
+  receiptUrl  String?
+  notes       String?            @db.Text
+  createdAt   DateTime           @default(now())
+  updatedAt   DateTime           @updatedAt
+
+  // Relations
+  property  CrmProperty? @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  createdBy User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@index([propertyId, expenseDate])
+  @@index([createdById])
+  @@index([status, expenseDate])
+  @@index([category])
+}
+
+model CrmCollection {
+  id            String   @id @default(cuid())
+  invoiceId     String
+  paymentId     String?  @unique
+  collectedById String
+  amount        Decimal  @db.Decimal(12, 2)
+  collectedAt   DateTime @default(now())
+  reference     String?
+  notes         String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  // Relations
+  invoice     CrmInvoice  @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+  payment     CrmPayment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+  collectedBy User        @relation(fields: [collectedById], references: [id], onDelete: Restrict)
+
+  @@index([invoiceId, collectedAt])
+  @@index([collectedById])
+}
+
+// ==========================================
+// DOCUMENTS
+// ==========================================
+
+model CrmDocument {
+  id        String   @id @default(cuid())
+  tenantId  String
+  name      String
+  fileUrl   String
+  publicId  String?
+  mimeType  String
+  fileSize  Int
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  tenant CrmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([createdAt])
+}
+
+// ==========================================
+// TENANT REQUESTS / NOTIFICATIONS
+// ==========================================
+
+model CrmTenantRequest {
+  id          String                 @id @default(cuid())
+  tenantId    String
+  subject     String
+  description String
+  type        CrmTenantRequestType   @default(OTHER)
+  status      CrmTenantRequestStatus @default(SUBMITTED)
+  createdAt   DateTime               @default(now())
+  updatedAt   DateTime               @updatedAt
+
+  // Relations
+  tenant CrmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@index([tenantId, status])
+  @@index([status, createdAt])
+}
+
+model CrmTenantNotification {
+  id        String   @id @default(cuid())
+  tenantId  String
+  title     String
+  message   String
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  tenant CrmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId, isRead, createdAt])
+  @@index([tenantId, createdAt])
+}
+
+model CrmHouseholdMember {
+  id                 String    @id @default(cuid())
+  tenantId           String
+  name               String
+  relationship       String
+  dateOfBirth        DateTime?
+  phone              String?
+  email              String?
+  isEmergencyContact Boolean   @default(false)
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  // Relations
+  tenant CrmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+model CrmEmergencyContact {
+  id           String   @id @default(cuid())
+  tenantId     String
+  name         String
+  relationship String
+  phone        String
+  email        String?
+  address      String?  @db.Text
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  tenant CrmTenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([tenantId])
+}
+
+model CrmReminderSchedule {
+  id           String    @id @default(cuid())
+  tenantId     String?
+  invoiceId    String?
+  reminderType String?
+  scheduledAt  DateTime
+  sentAt       DateTime?
+  status       String    @default("PENDING")
+  message      String?   @db.Text
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  // Relations
+  tenant  CrmTenant?  @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  invoice CrmInvoice? @relation(fields: [invoiceId], references: [id], onDelete: SetNull)
+
+  @@index([tenantId])
+  @@index([invoiceId])
+  @@index([status, scheduledAt])
+}
+
+model CrmCommunication {
+  id                String   @id @default(cuid())
+  senderUserId      String
+  receiverUserId    String
+  tenantId          String?
+  communicationType String
+  subject           String?
+  message           String?  @db.Text
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relations
+  sender   User       @relation("CommunicationSender", fields: [senderUserId], references: [id], onDelete: Restrict)
+  receiver User       @relation("CommunicationReceiver", fields: [receiverUserId], references: [id], onDelete: Restrict)
+  tenant   CrmTenant? @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+
+  @@index([senderUserId])
+  @@index([receiverUserId])
+  @@index([tenantId])
+  @@index([communicationType])
+}
+
+model CrmVendor {
+  id            String   @id @default(cuid())
+  name          String
+  vendorType    String
+  contactPerson String?
+  phone         String?
+  email         String?
+  address       String?  @db.Text
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@index([vendorType])
+  @@index([name])
+}
+
+model CrmReport {
+  id          String   @id @default(cuid())
+  generatedBy String
+  reportName  String
+  reportType  String
+  description String
+  filters     String?  @db.Text
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  generator User @relation(fields: [generatedBy], references: [id], onDelete: Restrict)
+
+  @@index([generatedBy])
+  @@index([reportType])
+}
+
+// ==========================================
+// CRM STAFF ASSIGNMENTS
+// ==========================================
+
+model CrmStaffAssignment {
+  id          String   @id @default(cuid())
+  staffId     String
+  landlordId  String
+  propertyId  String?
+  role        String   @default("MANAGER")
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  // Relations
+  staff      CrmStaff      @relation(fields: [staffId], references: [id], onDelete: Cascade)
+  landlord   CrmLandlord   @relation(fields: [landlordId], references: [id], onDelete: Cascade)
+  property   CrmProperty?  @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+
+  @@unique([staffId, landlordId, propertyId])
+  @@index([staffId, isActive])
+  @@index([landlordId, isActive])
+  @@index([propertyId, isActive])
+}
+
+// ==========================================
+// MAINTENANCE REQUESTS
+// ==========================================
+
+model CrmMaintenanceRequest {
+  id          String               @id @default(cuid())
+  propertyId  String
+  unitId      String?
+  tenantId    String?
+  staffId     String?
+  title       String
+  description String               @db.Text
+  type        CrmTenantRequestType @default(OTHER)
+  status      CrmMaintenanceStatus @default(OPEN)
+  priority    CrmMaintenancePriority @default(MEDIUM)
+  scheduledAt DateTime?
+  completedAt DateTime?
+  createdAt   DateTime             @default(now())
+  updatedAt   DateTime             @updatedAt
+
+  // Relations
+  property  CrmProperty             @relation(fields: [propertyId], references: [id], onDelete: Restrict)
+  unit      CrmUnit?                @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  tenant    CrmTenant?              @relation(fields: [tenantId], references: [id], onDelete: SetNull)
+  staff     CrmStaff?               @relation(fields: [staffId], references: [id], onDelete: SetNull)
+  documents CrmMaintenanceDocument[]
+
+  @@index([propertyId, status])
+  @@index([staffId, status])
+  @@index([tenantId, status])
+  @@index([status, priority, createdAt])
+}
+
+model CrmMaintenanceDocument {
+  id               String   @id @default(cuid())
+  maintenanceId    String
+  name             String
+  fileUrl          String
+  publicId         String?
+  mimeType         String
+  fileSize         Int
+  uploadedByUserId String
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  // Relations
+  maintenance CrmMaintenanceRequest @relation(fields: [maintenanceId], references: [id], onDelete: Cascade)
+  uploadedBy  User                  @relation(fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([maintenanceId])
+}
+
+// ==========================================
+// STAFF NOTIFICATIONS
+// ==========================================
+
+model CrmStaffNotification {
+  id        String   @id @default(cuid())
+  staffId   String
+  title     String
+  message   String
+  type      String?
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  staff CrmStaff @relation(fields: [staffId], references: [id], onDelete: Cascade)
+
+  @@index([staffId, isRead, createdAt])
+  @@index([staffId, createdAt])
+}
+
+// ==========================================
+// STAFF DOCUMENTS
+// ==========================================
+
+model CrmStaffDocument {
+  id         String   @id @default(cuid())
+  propertyId String?
+  unitId     String?
+  staffId    String?
+  name       String
+  fileUrl    String
+  publicId   String?
+  mimeType   String
+  fileSize   Int
+  category   String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  // Relations
+  property CrmProperty? @relation(fields: [propertyId], references: [id], onDelete: Cascade)
+  unit     CrmUnit?     @relation(fields: [unitId], references: [id], onDelete: Cascade)
+  staff    CrmStaff?    @relation(fields: [staffId], references: [id], onDelete: SetNull)
+
+  @@index([propertyId, category])
+  @@index([unitId, category])
+  @@index([staffId, createdAt])
+}
+
+// ==========================================
+// MARKETPLACE
+// ==========================================
+
+model MarketplaceListing {
+  id          String                   @id @default(cuid())
+  legacyId    String?                  @unique
+  listingType MarketplaceListingType
+  status      MarketplaceListingStatus @default(DRAFT)
+
+  title        String
+  propertyType String?
+  area         String
+  city         String
+  country      String  @default("Bangladesh")
+  latitude     Float?
+  longitude    Float?
+
+  price     Decimal  @db.Decimal(14, 2)
+  deposit   Decimal? @db.Decimal(14, 2)
+  currency  String   @default("BDT")
+  beds      Int      @default(0)
+  baths     Int      @default(0)
+  balconies Int?
+  size      Float?
+
+  description   String    @db.Text
+  amenities     String[]  @default([])
+  furnished     Boolean   @default(false)
+  family        Boolean   @default(false)
+  available     Boolean   @default(true)
+  availableFrom DateTime?
+
+  sellerName  String?
+  sellerId    String?
+  propertyId  String?
+  unitId      String?
+  sample      Boolean   @default(false)
+  featured    Boolean   @default(false)
+  listedAt    DateTime?
+  publishedAt DateTime?
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  // Relations
+  seller       User?                  @relation("MarketplaceListingSeller", fields: [sellerId], references: [id], onDelete: SetNull)
+  property     CrmProperty?           @relation(fields: [propertyId], references: [id], onDelete: SetNull)
+  unit         CrmUnit?               @relation(fields: [unitId], references: [id], onDelete: SetNull)
+  images       MarketplaceImage[]
+  inquiries    MarketplaceInquiry[]
+  viewings     MarketplaceViewing[]
+  favorites    MarketplaceFavorite[]
+  applications CrmRentalApplication[]
+
+  @@index([listingType, status])
+  @@index([sellerId])
+  @@index([city, area])
+  @@index([sample])
+  @@index([featured, status])
+  @@index([deletedAt])
+  @@index([propertyId])
+  @@index([unitId])
+}
+
+model MarketplaceImage {
+  id        String                   @id @default(cuid())
+  listingId String
+  url       String
+  provider  MarketplaceImageProvider @default(CLOUDINARY)
+  publicId  String?                  @unique
+  altText   String?
+  width     Int?
+  height    Int?
+  bytes     Int?
+  format    String?
+  sortOrder Int                      @default(0)
+  isPrimary Boolean                  @default(false)
+  createdAt DateTime                 @default(now())
+
+  // Relations
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@index([listingId, sortOrder])
+}
+
+model MarketplaceInquiry {
+  id           String                   @id @default(cuid())
+  listingId    String
+  senderUserId String?
+  name         String
+  email        String?
+  phone        String
+  message      String?                  @db.Text
+  status       MarketplaceInquiryStatus @default(NEW)
+  createdAt    DateTime                 @default(now())
+  updatedAt    DateTime                 @updatedAt
+
+  // Relations
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  sender  User?              @relation("MarketplaceInquirySender", fields: [senderUserId], references: [id], onDelete: SetNull)
+
+  @@index([listingId, status])
+  @@index([senderUserId])
+}
+
+model MarketplaceViewing {
+  id              String                   @id @default(cuid())
+  listingId       String
+  requesterUserId String?
+  name            String
+  email           String?
+  phone           String
+  preferredAt     DateTime?
+  message         String?                  @db.Text
+  status          MarketplaceViewingStatus @default(PENDING)
+  createdAt       DateTime                 @default(now())
+  updatedAt       DateTime                 @updatedAt
+
+  // Relations
+  listing   MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+  requester User?              @relation("MarketplaceViewingRequester", fields: [requesterUserId], references: [id], onDelete: SetNull)
+
+  @@index([listingId, status])
+  @@index([requesterUserId])
+}
+
+model MarketplaceFavorite {
+  id        String   @id @default(cuid())
+  userId    String
+  listingId String
+  createdAt DateTime @default(now())
+
+  // Relations
+  user    User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  listing MarketplaceListing @relation(fields: [listingId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, listingId])
+  @@index([listingId])
+}
