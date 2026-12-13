@@ -98,6 +98,17 @@ staffRouter.patch("/profile", requireAuth, requireRole("STAFF"), async (req, res
     if (!staff) return res.status(403).json({ error: "Staff profile not linked" });
 
     const body = req.body as Record<string, unknown>;
+
+    if (typeof body.email === "string") {
+      const trimmedEmail = body.email.trim();
+      if (trimmedEmail !== staff.email) {
+        const existing = await prisma.crmStaff.findFirst({ where: { email: trimmedEmail } });
+        if (existing) {
+          return res.status(409).json({ error: "Email already in use" });
+        }
+      }
+    }
+
     const updated = await prisma.crmStaff.update({
       where: { id: staff.id },
       data: {
@@ -373,7 +384,6 @@ staffRouter.patch("/maintenance/:id", requireAuth, requireRole("STAFF"), async (
     }
     if (typeof body.unitId === "string") updateData.unitId = body.unitId;
     if (typeof body.tenantId === "string") updateData.tenantId = body.tenantId;
-    if (typeof body.staffId === "string") updateData.staffId = body.staffId;
     if (typeof body.scheduledAt === "string") updateData.scheduledAt = new Date(body.scheduledAt);
     if (body.completedAt === null || (typeof body.completedAt === "string" && body.completedAt)) {
       updateData.completedAt = body.completedAt === null ? null : new Date(body.completedAt);

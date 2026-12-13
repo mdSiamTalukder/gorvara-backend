@@ -1,0 +1,1431 @@
+{
+  "info": {
+    "name": "Gorvara Super Admin API",
+    "description": "Complete Super Admin API collection for Gorvara Backend — includes all 11 Super Admin endpoints under /api/super-admin.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "1.0.0"
+  },
+  "variable": [
+    {
+      "key": "base_url",
+      "value": "http://localhost:3000",
+      "type": "string"
+    },
+    {
+      "key": "auth_token",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "user_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "landlord_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "tenant_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "property_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "unit_id",
+      "value": "",
+      "type": "string"
+    },
+    {
+      "key": "application_id",
+      "value": "",
+      "type": "string"
+    }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Login (Super Admin)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base_url}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"authz-admin-caa6028f@test.local\",\n  \"password\": \"Password123!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Login successful\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Save session cookie\", function () {",
+                  "  var cookies = pm.response.headers.set.cookies;",
+                  "  var sessionCookie = cookies.find(function(c) { return c.key === 'gorvara_session'; });",
+                  "  if (sessionCookie) {",
+                  "    pm.collectionVariables.set('auth_token', sessionCookie.value);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Roles",
+      "item": [
+        {
+          "name": "GET /api/super-admin/roles",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/roles"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Roles listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.roles).to.be.an('array');",
+                  "  pm.expect(json.roles.some(function(r) { return r.role === 'ADMIN'; })).to.be.true;",
+                  "  pm.expect(json.roles.some(function(r) { return r.role === 'LANDLORD'; })).to.be.true;",
+                  "  pm.expect(json.roles.some(function(r) { return r.role === 'TENANT'; })).to.be.true;",
+                  "  pm.expect(json.roles.some(function(r) { return r.role === 'STAFF'; })).to.be.true;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "GET /api/super-admin/users",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users?page=1&limit=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Users listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.users).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.page).to.equal(1);",
+                  "  pm.expect(json.limit).to.equal(20);",
+                  "  if (json.users.length > 0) {",
+                  "    pm.collectionVariables.set('user_id', json.users[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/users/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users/{{user_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.user).to.have.property('id');",
+                  "  pm.expect(json.user).to.have.property('email');",
+                  "  pm.expect(json.user).to.have.property('role');",
+                  "  pm.expect(json.user).to.have.property('isActive');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/users/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users/{{user_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Name\",\n  \"isActive\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.user.name).to.equal(\"Updated Name\");",
+                  "  pm.expect(json.user.isActive).to.equal(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/super-admin/users",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newuser@example.com\",\n  \"password\": \"SecurePass123!\",\n  \"name\": \"New User\",\n  \"role\": \"TENANT\",\n  \"phone\": \"01711111111\",\n  \"isActive\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.user).to.have.property('id');",
+                  "  pm.expect(json.user.email).to.equal(\"newuser@example.com\");",
+                  "  pm.expect(json.user.role).to.equal(\"TENANT\");",
+                  "  pm.collectionVariables.set('user_id', json.user.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/users/:id/status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users/{{user_id}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User status updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.user.isActive).to.equal(false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/users/:id/role",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users/{{user_id}}/role",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"role\": \"LANDLORD\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User role updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.user.role).to.equal(\"LANDLORD\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/super-admin/users/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users/{{user_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User deleted\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.success).to.equal(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/users/:id/activity",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/users/{{user_id}}/activity"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"User activity retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.activities).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Landlords",
+      "item": [
+        {
+          "name": "GET /api/super-admin/landlords",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/landlords?page=1&limit=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Landlords listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.landlords).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  if (json.landlords.length > 0) {",
+                  "    pm.collectionVariables.set('landlord_id', json.landlords[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/landlords/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/landlords/{{landlord_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Landlord detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.landlord).to.have.property('id');",
+                  "  pm.expect(json.landlord).to.have.property('name');",
+                  "  pm.expect(json.landlord).to.have.property('user');",
+                  "  pm.expect(json.landlord).to.have.property('properties');",
+                  "  pm.expect(json.landlord.properties).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/landlords/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/landlords/{{landlord_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Landlord\",\n  \"email\": \"updatedlandlord@example.com\",\n  \"phone\": \"01711111111\",\n  \"address\": \"789 Updated St\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Landlord updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.landlord.name).to.equal(\"Updated Landlord\");",
+                  "  pm.expect(json.landlord.email).to.equal(\"updatedlandlord@example.com\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/landlords/:id/status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/landlords/{{landlord_id}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Landlord status updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.user.isActive).to.equal(false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Tenants",
+      "item": [
+        {
+          "name": "GET /api/super-admin/tenants",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/tenants?page=1&limit=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Tenants listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.tenants).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  if (json.tenants.length > 0) {",
+                  "    pm.collectionVariables.set('tenant_id', json.tenants[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/tenants/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/tenants/{{tenant_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Tenant detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.tenant).to.have.property('id');",
+                  "  pm.expect(json.tenant).to.have.property('name');",
+                  "  pm.expect(json.tenant).to.have.property('status');",
+                  "  pm.expect(json.tenant).to.have.property('user');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/tenants/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/tenants/{{tenant_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Tenant Name\",\n  \"phone\": \"01711111111\",\n  \"address\": \"456 Updated Ave\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Tenant updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.tenant).to.have.property('id');",
+                  "  pm.expect(json.tenant).to.have.property('name');",
+                  "  pm.expect(json.tenant).to.have.property('email');",
+                  "  pm.expect(json.tenant).to.have.property('phone');",
+                  "  pm.expect(json.tenant).to.have.property('address');",
+                  "  pm.expect(json.tenant).to.have.property('status');",
+                  "  pm.expect(json.tenant).to.have.property('user');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/tenants/:id/status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/tenants/{{tenant_id}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACTIVE\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Tenant status updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.tenant).to.have.property('status');",
+                  "  pm.expect(json.previousStatus).to.be.a('string');",
+                  "  pm.expect(json.newStatus).to.be.a('string');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/tenants/:id/leases",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/tenants/{{tenant_id}}/leases"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Tenant leases retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.tenantId).to.equal(pm.collectionVariables.get('tenant_id'));",
+                  "  pm.expect(json.leases).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  if (json.leases.length > 0) {",
+                  "    pm.expect(json.leases[0]).to.have.property('monthlyRent');",
+                  "    pm.expect(json.leases[0]).to.have.property('deposit');",
+                  "    pm.expect(json.leases[0]).to.have.property('status');",
+                  "    pm.expect(json.leases[0]).to.have.property('property');",
+                  "    pm.expect(json.leases[0]).to.have.property('unit');",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Properties",
+      "item": [
+        {
+          "name": "GET /api/super-admin/properties",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/properties?page=1&limit=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Properties listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.properties).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.page).to.equal(1);",
+                  "  pm.expect(json.limit).to.equal(20);",
+                  "  if (json.properties.length > 0) {",
+                  "    pm.collectionVariables.set('property_id', json.properties[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/properties/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/properties/{{property_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Property detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.property).to.have.property('id');",
+                  "  pm.expect(json.property).to.have.property('name');",
+                  "  pm.expect(json.property).to.have.property('address');",
+                  "  pm.expect(json.property).to.have.property('isActive');",
+                  "  pm.expect(json.property).to.have.property('owner');",
+                  "  pm.expect(json.property).to.have.property('units');",
+                  "  pm.expect(json.property.units).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/super-admin/properties",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/properties",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Super Admin Test Property\",\n  \"ownerId\": \"{{landlord_id}}\",\n  \"address\": \"123 Super Admin St\",\n  \"city\": \"Test City\",\n  \"isActive\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Property created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.property).to.have.property('id');",
+                  "  pm.expect(json.property.name).to.equal(\"Super Admin Test Property\");",
+                  "  pm.collectionVariables.set('property_id', json.property.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/properties/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/properties/{{property_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Property\",\n  \"address\": \"456 Updated Ave\",\n  \"city\": \"Updated City\",\n  \"totalUnits\": 10\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Property updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.property.name).to.equal(\"Updated Property\");",
+                  "  pm.expect(json.property.totalUnits).to.equal(10);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/properties/:id/status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/properties/{{property_id}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"isActive\": false\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Property status updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.property.isActive).to.equal(false);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/super-admin/properties/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/properties/{{property_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Property deleted\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.success).to.equal(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Units",
+      "item": [
+        {
+          "name": "GET /api/super-admin/units",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/units?page=1&limit=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Units listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.units).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.page).to.equal(1);",
+                  "  pm.expect(json.limit).to.equal(20);",
+                  "  if (json.units.length > 0) {",
+                  "    pm.collectionVariables.set('unit_id', json.units[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/units/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/units/{{unit_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Unit detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.unit).to.have.property('id');",
+                  "  pm.expect(json.unit).to.have.property('name');",
+                  "  pm.expect(json.unit).to.have.property('status');",
+                  "  pm.expect(json.unit).to.have.property('rent');",
+                  "  pm.expect(json.unit).to.have.property('property');",
+                  "  pm.expect(json.unit).to.have.property('tenants');",
+                  "  pm.expect(json.unit).to.have.property('leases');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/units/:id/status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/units/{{unit_id}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"OCCUPIED\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Unit status updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.unit).to.have.property('status');",
+                  "  pm.expect(json.previousStatus).to.be.a('string');",
+                  "  pm.expect(json.newStatus).to.be.a('string');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/super-admin/units",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/units",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"propertyId\": \"{{property_id}}\",\n  \"name\": \"Unit 101\",\n  \"rent\": 1200,\n  \"status\": \"AVAILABLE\",\n  \"floor\": \"1\",\n  \"bedrooms\": 2,\n  \"bathrooms\": 2,\n  \"area\": 1000\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Unit created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.unit).to.have.property('id');",
+                  "  pm.expect(json.unit.name).to.equal(\"Unit 101\");",
+                  "  pm.expect(json.unit.propertyId).to.equal(pm.collectionVariables.get('property_id'));",
+                  "  pm.collectionVariables.set('unit_id', json.unit.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/super-admin/units/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/units/{{unit_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Unit 101\",\n  \"rent\": 1500,\n  \"bedrooms\": 3,\n  \"bathrooms\": 2,\n  \"area\": 1200\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Unit updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.unit.name).to.equal(\"Updated Unit 101\");",
+                  "  pm.expect(json.unit.rent).to.equal(\"1500.00\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/super-admin/units/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/units/{{unit_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Unit deleted\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.success).to.equal(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Applications",
+      "item": [
+        {
+          "name": "GET /api/super-admin/applications",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/applications?page=1&limit=20"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Applications listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.applications).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.page).to.be.a('number');",
+                  "  pm.expect(json.limit).to.be.a('number');",
+                  "  pm.expect(json.totalPages).to.be.a('number');",
+                  "  if (json.applications.length > 0) {",
+                  "    pm.collectionVariables.set('application_id', json.applications[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/super-admin/applications/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/applications/{{application_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Application detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.application).to.have.property('id');",
+                  "  pm.expect(json.application).to.have.property('status');",
+                  "  pm.expect(json.application).to.have.property('applicantName');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Dashboard",
+      "item": [
+        {
+          "name": "GET /api/super-admin/dashboard",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/dashboard"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Dashboard stats retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.usersByRole).to.be.an('object');",
+                  "  pm.expect(json.propertyCount).to.be.a('number');",
+                  "  pm.expect(json.unitsByStatus).to.be.an('object');",
+                  "  pm.expect(json.leasesByStatus).to.be.an('object');",
+                  "  pm.expect(json.totalInvoiced).to.be.a('string');",
+                  "  pm.expect(json.totalPaid).to.be.a('string');",
+                  "  pm.expect(json.outstandingAmount).to.be.a('string');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Financial Report",
+      "item": [
+        {
+          "name": "GET /api/super-admin/financial-report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/financial-report"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Financial report retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.totalInvoiced).to.be.a('string');",
+                  "  pm.expect(json.totalPaid).to.be.a('string');",
+                  "  pm.expect(json.outstandingAmount).to.be.a('string');",
+                  "  pm.expect(json.totalCollected).to.be.a('string');",
+                  "  pm.expect(json.totalExpenses).to.be.a('string');",
+                  "  pm.expect(json.netCashFlow).to.be.a('string');",
+                  "  pm.expect(json.invoiceCount).to.be.a('number');",
+                  "  pm.expect(json.collectionCount).to.be.a('number');",
+                  "  pm.expect(json.expenseCount).to.be.a('number');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Occupancy Report",
+      "item": [
+        {
+          "name": "GET /api/super-admin/occupancy-report",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/super-admin/occupancy-report"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Occupancy report retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.totalUnits).to.be.a('number');",
+                  "  pm.expect(json.propertyCount).to.be.a('number');",
+                  "  pm.expect(json.unitsByStatus).to.be.an('object');",
+                  "  pm.expect(json.occupiedUnits).to.be.a('number');",
+                  "  pm.expect(json.occupancyRate).to.be.a('number');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

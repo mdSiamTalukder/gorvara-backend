@@ -1,6 +1,10 @@
 import { Router } from "express";
 import { prisma } from "../db.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
+import {
+  canTransitionApplicationStatus,
+  isApplicationStatus,
+} from "../lib/applicationStatus.js";
 
 export const landlordRouter = Router();
 
@@ -286,11 +290,35 @@ landlordRouter.get("/applications", requireAuth, requireRole("LANDLORD"), async 
     if (!req.user) return res.status(401).json({ error: "Authentication required" });
     const landlord = await resolveOwnLandlord(req.user.id);
     if (!landlord) return res.status(403).json({ error: "Landlord profile not linked" });
-    const applications = await prisma.crmRentalApplication.findMany({
-      where: { property: { ownerId: landlord.id } },
-      orderBy: { createdAt: "desc" },
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const skip = (page - 1) * limit;
+    const status =
+      typeof req.query.status === "string" && req.query.status.length > 0
+        ? req.query.status
+        : undefined;
+
+    const where: Record<string, unknown> = { property: { ownerId: landlord.id } };
+    if (status) where.status = status;
+
+    const [applications, total] = await Promise.all([
+      prisma.crmRentalApplication.findMany({
+        where,
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.crmRentalApplication.count({ where }),
+    ]);
+
+    res.status(200).json({
+      applications,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
     });
-    res.status(200).json({ applications, total: applications.length });
   } catch {
     res.status(500).json({ error: "Internal server error" });
   }
@@ -317,9 +345,22 @@ landlordRouter.patch("/applications/:id/status", requireAuth, requireRole("LANDL
     const existing = await prisma.crmRentalApplication.findFirst({ where: { id: String(req.params.id), property: { ownerId: landlord.id } } });
     if (!existing) return res.status(404).json({ error: "Application not found" });
     const status = (req.body as any)?.status;
-    const allowed = ["DRAFT", "SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED"];
-    if (typeof status !== "string" || !allowed.includes(status)) return res.status(400).json({ error: "Validation failed", details: ["status is invalid"] });
-    const application = await prisma.crmRentalApplication.update({ where: { id: existing.id }, data: { status: status as any } });
+    if (typeof status !== "string" || !isApplicationStatus(status)) return res.status(400).json({ error: "Validation failed", details: ["status is invalid"] });
+    if (!canTransitionApplicationStatus(existing.status, status)) {
+      return res.status(409).json({
+        error: "Invalid status transition",
+        details: [`status cannot be changed from ${existing.status} to ${status}`],
+      });
+    }
+    const application = await prisma.crmRentalApplication.update({
+      where: { id: existing.id },
+      data: {
+        status: status as any,
+        ...(status === "SUBMITTED" && existing.submittedAt === null
+          ? { submittedAt: new Date() }
+          : {}),
+      },
+    });
     res.status(200).json({ application });
   } catch {
     res.status(500).json({ error: "Internal server error" });

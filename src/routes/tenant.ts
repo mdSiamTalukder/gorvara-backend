@@ -3,6 +3,7 @@ import { prisma } from "../db.js";
 import { toSafeUser } from "../lib/safeUser.js";
 import { toSafeTenant } from "../lib/safeTenant.js";
 import { validateTenantProfilePatch } from "../lib/validate.js";
+import { canTransitionApplicationStatus } from "../lib/applicationStatus.js";
 import { requireAuth, requireRole } from "../middleware/auth.js";
 
 export const tenantRouter = Router();
@@ -427,6 +428,123 @@ type TenantApplicationListItem = {
   } | null;
 };
 
+const TENANT_APPLICATION_SELECT = {
+  id: true,
+  applicantName: true,
+  email: true,
+  mobile: true,
+  currentAddress: true,
+  permanentAddress: true,
+  occupation: true,
+  moveInDate: true,
+  status: true,
+  submittedAt: true,
+  createdAt: true,
+  updatedAt: true,
+  listingId: true,
+  propertyId: true,
+  unitId: true,
+  property: {
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      city: true,
+      type: true,
+    },
+  },
+  unit: {
+    select: {
+      id: true,
+      name: true,
+      floor: true,
+      bedrooms: true,
+      bathrooms: true,
+      area: true,
+      rent: true,
+      status: true,
+    },
+  },
+};
+
+type TenantApplicationSelectedRow = {
+  id: string;
+  applicantName: string;
+  email: string | null;
+  mobile: string;
+  currentAddress: string | null;
+  permanentAddress: string | null;
+  occupation: string | null;
+  moveInDate: Date | null;
+  status: unknown;
+  submittedAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+  listingId: string | null;
+  propertyId: string | null;
+  unitId: string | null;
+  property: {
+    id: string;
+    name: string;
+    address: string | null;
+    city: string | null;
+    type: string | null;
+  } | null;
+  unit: {
+    id: string;
+    name: string;
+    floor: string | null;
+    bedrooms: number | null;
+    bathrooms: number | null;
+    area: number | null;
+    rent: unknown;
+    status: unknown;
+  } | null;
+};
+
+function toTenantApplicationListItem(
+  app: TenantApplicationSelectedRow
+): TenantApplicationListItem {
+  return {
+    id: app.id,
+    applicantName: app.applicantName,
+    email: app.email,
+    mobile: app.mobile,
+    currentAddress: app.currentAddress,
+    permanentAddress: app.permanentAddress,
+    occupation: app.occupation,
+    moveInDate: app.moveInDate,
+    status: String(app.status),
+    submittedAt: app.submittedAt,
+    createdAt: app.createdAt,
+    updatedAt: app.updatedAt,
+    listingId: app.listingId,
+    propertyId: app.propertyId,
+    unitId: app.unitId,
+    property: app.property
+      ? {
+          id: app.property.id,
+          name: app.property.name,
+          address: app.property.address,
+          city: app.property.city,
+          type: app.property.type,
+        }
+      : null,
+    unit: app.unit
+      ? {
+          id: app.unit.id,
+          name: app.unit.name,
+          floor: app.unit.floor,
+          bedrooms: app.unit.bedrooms,
+          bathrooms: app.unit.bathrooms,
+          area: app.unit.area,
+          rent: toMoneyString(app.unit.rent),
+          status: String(app.unit.status),
+        }
+      : null,
+  };
+}
+
 /**
  * GET /api/tenant/applications
  *
@@ -564,6 +682,119 @@ function validateCreateTenantApplication(body: unknown): CreateApplicationValida
   };
 }
 
+type PatchApplicationValidation =
+  | { ok: true; data: Record<string, unknown> }
+  | { ok: false; errors: string[] };
+
+/**
+ * PATCH /api/tenant/applications/:id body validation.
+ * Same editable/forbidden key sets as create, but every field is optional
+ * and at least one editable field must be present.
+ */
+function validatePatchTenantApplication(body: unknown): PatchApplicationValidation {
+  const errors: string[] = [];
+  if (body === null || typeof body !== "object" || Array.isArray(body)) {
+    return { ok: false, errors: ["body must be a JSON object"] };
+  }
+  const input = body as Record<string, unknown>;
+  const allowedKeys = new Set([
+    "applicantName",
+    "mobile",
+    "email",
+    "currentAddress",
+    "permanentAddress",
+    "occupation",
+    "moveInDate",
+    "listingId",
+    "propertyId",
+    "unitId",
+  ]);
+  const forbidden: string[] = [];
+  for (const key of APPLICATION_FORBIDDEN_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(input, key)) forbidden.push(key);
+  }
+  for (const k of Object.keys(input)) {
+    if (!allowedKeys.has(k) && !forbidden.includes(k)) forbidden.push(k);
+  }
+  if (forbidden.length > 0) {
+    return { ok: false, errors: [`forbidden field(s): ${forbidden.join(", ")}`] };
+  }
+  if (!Object.keys(input).some((k) => allowedKeys.has(k))) {
+    return { ok: false, errors: ["at least one editable field is required"] };
+  }
+
+  const data: Record<string, unknown> = {};
+
+  if (Object.prototype.hasOwnProperty.call(input, "applicantName")) {
+    const applicantName =
+      typeof input.applicantName === "string" ? input.applicantName.trim() : "";
+    if (!applicantName) errors.push("applicantName must be a non-empty string");
+    else if (applicantName.length > 200)
+      errors.push("applicantName must be between 1 and 200 characters");
+    else data.applicantName = applicantName;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, "mobile")) {
+    const mobile = typeof input.mobile === "string" ? input.mobile.trim() : "";
+    if (!mobile) errors.push("mobile must be a non-empty string");
+    else if (mobile.length > 50) errors.push("mobile must be between 1 and 50 characters");
+    else data.mobile = mobile;
+  }
+
+  if (Object.prototype.hasOwnProperty.call(input, "email")) {
+    if (input.email === null || input.email === "") data.email = null;
+    else if (typeof input.email !== "string") errors.push("email must be a string or null");
+    else data.email = input.email.trim();
+  }
+
+  const optionalString = (key: string) => {
+    if (!Object.prototype.hasOwnProperty.call(input, key)) return;
+    if (input[key] === null) {
+      data[key] = null;
+      return;
+    }
+    if (typeof input[key] !== "string") {
+      errors.push(`${key} must be a string or null`);
+      return;
+    }
+    data[key] = (input[key] as string).trim();
+  };
+
+  optionalString("currentAddress");
+  optionalString("permanentAddress");
+  optionalString("occupation");
+
+  if (Object.prototype.hasOwnProperty.call(input, "moveInDate")) {
+    if (input.moveInDate === null || input.moveInDate === "") data.moveInDate = null;
+    else if (typeof input.moveInDate !== "string") errors.push("moveInDate must be a string or null");
+    else {
+      const d = new Date(input.moveInDate);
+      if (Number.isNaN(d.getTime())) errors.push("moveInDate is invalid");
+      else data.moveInDate = d;
+    }
+  }
+
+  const optionalId = (key: string) => {
+    if (!Object.prototype.hasOwnProperty.call(input, key)) return;
+    if (input[key] === null || input[key] === "") {
+      data[key] = null;
+      return;
+    }
+    if (typeof input[key] !== "string") {
+      errors.push(`${key} must be a string or null`);
+      return;
+    }
+    data[key] = input[key] as string;
+  };
+
+  optionalId("listingId");
+  optionalId("propertyId");
+  optionalId("unitId");
+
+  if (errors.length > 0) return { ok: false, errors };
+  return { ok: true, data };
+}
+
 /**
  * POST /api/tenant/applications
  *
@@ -613,6 +844,23 @@ tenantRouter.post(
         const unit = await prisma.crmUnit.findUnique({ where: { id: data.unitId }, select: { id: true } });
         if (!unit) {
           res.status(400).json({ error: "Validation failed", details: ["unitId is invalid"] });
+          return;
+        }
+      }
+
+      // Duplicate application: same tenant + same property/unit with no listing
+      // (the (tenantId, listingId) unique constraint only covers linked listings).
+      if (!data.listingId && data.propertyId && data.unitId) {
+        const duplicate = await prisma.crmRentalApplication.findFirst({
+          where: {
+            tenantId: tenant.id,
+            propertyId: data.propertyId,
+            unitId: data.unitId,
+          },
+          select: { id: true },
+        });
+        if (duplicate) {
+          res.status(409).json({ error: "Application already exists" });
           return;
         }
       }
@@ -681,90 +929,249 @@ tenantRouter.get(
 
       const applications = await prisma.crmRentalApplication.findMany({
         where: { tenantId: tenant.id },
-        select: {
-          id: true,
-          applicantName: true,
-          email: true,
-          mobile: true,
-          currentAddress: true,
-          permanentAddress: true,
-          occupation: true,
-          moveInDate: true,
-          status: true,
-          submittedAt: true,
-          createdAt: true,
-          updatedAt: true,
-          listingId: true,
-          propertyId: true,
-          unitId: true,
-          property: {
-            select: {
-              id: true,
-              name: true,
-              address: true,
-              city: true,
-              type: true,
-            },
-          },
-          unit: {
-            select: {
-              id: true,
-              name: true,
-              floor: true,
-              bedrooms: true,
-              bathrooms: true,
-              area: true,
-              rent: true,
-              status: true,
-            },
-          },
-        },
+        select: TENANT_APPLICATION_SELECT,
         orderBy: { createdAt: "desc" },
       });
 
-      const items: TenantApplicationListItem[] = applications.map((app) => ({
-        id: app.id,
-        applicantName: app.applicantName,
-        email: app.email,
-        mobile: app.mobile,
-        currentAddress: app.currentAddress,
-        permanentAddress: app.permanentAddress,
-        occupation: app.occupation,
-        moveInDate: app.moveInDate,
-        status: String(app.status),
-        submittedAt: app.submittedAt,
-        createdAt: app.createdAt,
-        updatedAt: app.updatedAt,
-        listingId: app.listingId,
-        propertyId: app.propertyId,
-        unitId: app.unitId,
-        property: app.property
-          ? {
-              id: app.property.id,
-              name: app.property.name,
-              address: app.property.address,
-              city: app.property.city,
-              type: app.property.type,
-            }
-          : null,
-        unit: app.unit
-          ? {
-              id: app.unit.id,
-              name: app.unit.name,
-              floor: app.unit.floor,
-              bedrooms: app.unit.bedrooms,
-              bathrooms: app.unit.bathrooms,
-              area: app.unit.area,
-              rent: toMoneyString(app.unit.rent),
-              status: String(app.unit.status),
-            }
-          : null,
-      }));
+      const items = applications.map(toTenantApplicationListItem);
 
       res.status(200).json({
         applications: items,
         total: items.length,
       });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * GET /api/tenant/applications/:id
+ *
+ * Returns one application owned by the authenticated TENANT only (IDOR-safe).
+ */
+tenantRouter.get(
+  "/applications/:id",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const application = await prisma.crmRentalApplication.findFirst({
+        where: { id: String(req.params.id), tenantId: tenant.id },
+        select: TENANT_APPLICATION_SELECT,
+      });
+      if (!application) {
+        res.status(404).json({ error: "Application not found" });
+        return;
+      }
+
+      res.status(200).json({
+        application: toTenantApplicationListItem(application),
+      });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * POST /api/tenant/applications/:id/submit
+ *
+ * DRAFT → SUBMITTED for the authenticated TENANT's own application.
+ * Sets submittedAt when it is currently null.
+ */
+tenantRouter.post(
+  "/applications/:id/submit",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const existing = await prisma.crmRentalApplication.findFirst({
+        where: { id: String(req.params.id), tenantId: tenant.id },
+        select: { id: true, status: true, submittedAt: true },
+      });
+      if (!existing) {
+        res.status(404).json({ error: "Application not found" });
+        return;
+      }
+
+      if (!canTransitionApplicationStatus(existing.status, "SUBMITTED")) {
+        res.status(409).json({
+          error: "Invalid status transition",
+          details: [`cannot submit application from status ${existing.status}`],
+        });
+        return;
+      }
+
+      const application = await prisma.crmRentalApplication.update({
+        where: { id: existing.id },
+        data: {
+          status: "SUBMITTED" as any,
+          ...(existing.submittedAt === null ? { submittedAt: new Date() } : {}),
+        },
+      });
+
+      res.status(200).json({ application });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * PATCH /api/tenant/applications/:id
+ *
+ * Edits the authenticated TENANT's own application while it is still DRAFT.
+ * status/tenantId/submittedAt/timestamps are never client-writable.
+ */
+tenantRouter.patch(
+  "/applications/:id",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const validation = validatePatchTenantApplication(req.body);
+      if (!validation.ok) {
+        res.status(400).json({ error: "Validation failed", details: validation.errors });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const existing = await prisma.crmRentalApplication.findFirst({
+        where: { id: String(req.params.id), tenantId: tenant.id },
+        select: { id: true, status: true },
+      });
+      if (!existing) {
+        res.status(404).json({ error: "Application not found" });
+        return;
+      }
+
+      if (String(existing.status) !== "DRAFT") {
+        res.status(409).json({
+          error: "Application cannot be edited",
+          details: [`application must be in DRAFT status (current: ${existing.status})`],
+        });
+        return;
+      }
+
+      const data = validation.data;
+      const listingId = "listingId" in data ? (data.listingId as string | null) : undefined;
+      const propertyId = "propertyId" in data ? (data.propertyId as string | null) : undefined;
+      const unitId = "unitId" in data ? (data.unitId as string | null) : undefined;
+
+      if (listingId) {
+        const listing = await prisma.marketplaceListing.findUnique({ where: { id: listingId }, select: { id: true } });
+        if (!listing) {
+          res.status(400).json({ error: "Validation failed", details: ["listingId is invalid"] });
+          return;
+        }
+      }
+      if (propertyId) {
+        const property = await prisma.crmProperty.findUnique({ where: { id: propertyId }, select: { id: true } });
+        if (!property) {
+          res.status(400).json({ error: "Validation failed", details: ["propertyId is invalid"] });
+          return;
+        }
+      }
+      if (unitId) {
+        const unit = await prisma.crmUnit.findUnique({ where: { id: unitId }, select: { id: true } });
+        if (!unit) {
+          res.status(400).json({ error: "Validation failed", details: ["unitId is invalid"] });
+          return;
+        }
+      }
+
+      const application = await prisma.crmRentalApplication.update({
+        where: { id: existing.id },
+        data,
+      });
+
+      res.status(200).json({ application });
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && (err as { code?: string }).code === "P2002") {
+        res.status(409).json({ error: "Application already exists" });
+        return;
+      }
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * DELETE /api/tenant/applications/:id
+ *
+ * Hard-deletes the authenticated TENANT's own application.
+ * Not allowed once the application is APPROVED or REJECTED.
+ */
+tenantRouter.delete(
+  "/applications/:id",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const existing = await prisma.crmRentalApplication.findFirst({
+        where: { id: String(req.params.id), tenantId: tenant.id },
+        select: { id: true, status: true },
+      });
+      if (!existing) {
+        res.status(404).json({ error: "Application not found" });
+        return;
+      }
+
+      const status = String(existing.status);
+      if (status === "APPROVED" || status === "REJECTED") {
+        res.status(409).json({
+          error: "Application cannot be deleted",
+          details: [`application in status ${status} can no longer be deleted`],
+        });
+        return;
+      }
+
+      await prisma.crmRentalApplication.delete({ where: { id: existing.id } });
+      res.status(200).json({ success: true });
     } catch {
       res.status(500).json({ error: "Internal server error" });
     }

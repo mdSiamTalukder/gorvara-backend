@@ -1,0 +1,654 @@
+{
+  "info": {
+    "name": "Gorvara Staff API",
+    "description": "Complete Staff API collection for Gorvara Backend — includes all 17 staff self-service endpoints and 5 new ADMIN staff management endpoints.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "version": "1.0.0"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:3000", "type": "string" },
+    { "key": "auth_token", "value": "", "type": "string" },
+    { "key": "staff_id", "value": "", "type": "string" },
+    { "key": "maintenance_id", "value": "", "type": "string" },
+    { "key": "document_id", "value": "", "type": "string" },
+    { "key": "notification_id", "value": "", "type": "string" },
+    { "key": "admin_staff_id", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "Authentication",
+      "item": [
+        {
+          "name": "Login (Staff)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "url": "{{base_url}}/api/auth/login",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"staff1@test.local\",\n  \"password\": \"Password123!\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Login successful\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "});",
+                  "pm.test(\"Save session cookie\", function () {",
+                  "  var cookies = pm.response.headers.set.cookies;",
+                  "  var sessionCookie = cookies.find(function(c) { return c.key === 'gorvara_session'; });",
+                  "  if (sessionCookie) {",
+                  "    pm.collectionVariables.set('auth_token', sessionCookie.value);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Profile",
+      "item": [
+        {
+          "name": "GET /api/staff/profile",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/profile"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Profile retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().staff).to.have.property('id');",
+                  "  pm.expect(pm.response.json().staff).to.have.property('userId');",
+                  "  pm.expect(pm.response.json().staff).to.have.property('name');",
+                  "  pm.expect(pm.response.json().staff).to.have.property('email');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/staff/profile",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/profile",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Updated Staff Name\",\n  \"phone\": \"+8801712345678\",\n  \"position\": \"Senior Manager\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Profile updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().staff.name).to.eql(\"Updated Staff Name\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Assignments",
+      "item": [
+        {
+          "name": "GET /api/staff/assignments",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/assignments"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Assignments retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().assignments).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Collections",
+      "item": [
+        {
+          "name": "GET /api/staff/collections",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/collections"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Collections retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().collections).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/staff/collections",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/collections",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invoiceId\": \"\",\n  \"amount\": 1000,\n  \"reference\": \"Test collection\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Collection create response\", function () {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([201, 404]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Maintenance",
+      "item": [
+        {
+          "name": "GET /api/staff/maintenance",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/maintenance"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Maintenance list retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().maintenance).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/staff/maintenance",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/maintenance",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"propertyId\": \"\",\n  \"title\": \"Test Maintenance\",\n  \"description\": \"Test description\",\n  \"type\": \"PLUMBING\",\n  \"priority\": \"HIGH\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Maintenance created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().maintenance).to.have.property('id');",
+                  "  pm.collectionVariables.set('maintenance_id', pm.response.json().maintenance.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/staff/maintenance/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/maintenance/{{maintenance_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Maintenance detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().maintenance.id).to.eql(pm.collectionVariables.get('maintenance_id'));",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/staff/maintenance/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/maintenance/{{maintenance_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ASSIGNED\",\n  \"priority\": \"URGENT\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Maintenance updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().maintenance.status).to.eql(\"ASSIGNED\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/staff/maintenance/:id/documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/maintenance/{{maintenance_id}}/documents",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Test Document\",\n  \"fileUrl\": \"https://example.com/doc.pdf\",\n  \"mimeType\": \"application/pdf\",\n  \"fileSize\": 1024\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Document added\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().document).to.have.property('id');",
+                  "  pm.collectionVariables.set('document_id', pm.response.json().document.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/staff/maintenance/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/maintenance/{{maintenance_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Maintenance deleted\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().success).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Documents",
+      "item": [
+        {
+          "name": "GET /api/staff/documents",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/documents"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Documents retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().documents).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/staff/documents",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/documents",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"propertyId\": \"\",\n  \"name\": \"Staff Document\",\n  \"fileUrl\": \"https://example.com/staff.pdf\",\n  \"mimeType\": \"application/pdf\",\n  \"fileSize\": 2048,\n  \"category\": \"CONTRACT\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Document created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().document).to.have.property('id');",
+                  "  pm.collectionVariables.set('document_id', pm.response.json().document.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/staff/documents/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/documents/{{document_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Document deleted\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().success).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Notifications",
+      "item": [
+        {
+          "name": "GET /api/staff/notifications",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/notifications"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Notifications retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().notifications).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/staff/notifications/:id/read",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/notifications/{{notification_id}}/read"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Notification marked read\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().notification.isRead).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Admin Staff Management",
+      "item": [
+        {
+          "name": "GET /api/admin/staff",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/admin/staff"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Admin staff list\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().staff).to.be.an('array');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "POST /api/admin/staff",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/admin/staff",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"email\": \"newstaff@test.local\",\n  \"name\": \"New Admin Staff\",\n  \"password\": \"Password123!\",\n  \"position\": \"Supervisor\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Admin staff created\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().user.role).to.eql(\"STAFF\");",
+                  "  pm.collectionVariables.set('admin_staff_id', pm.response.json().user.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/admin/staff/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/admin/staff/{{admin_staff_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Admin staff detail\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.body.user.email).to.eql(\"newstaff@test.local\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/admin/staff/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/admin/staff/{{admin_staff_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"position\": \"Senior Supervisor\",\n  \"isActive\": true\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Admin staff updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().user.isActive).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/admin/staff/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/admin/staff/{{admin_staff_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Admin staff deactivated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().success).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

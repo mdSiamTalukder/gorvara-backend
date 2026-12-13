@@ -5,6 +5,8 @@ import { authRouter } from "./routes/auth.js";
 import { tenantRouter } from "./routes/tenant.js";
 import { staffRouter } from "./routes/staff.js";
 import { landlordRouter } from "./routes/landlord.js";
+import { adminRouter } from "./routes/admin.js";
+import { superAdminRouter } from "./routes/superAdmin.js";
 
 export function createApp() {
   const app = express();
@@ -27,6 +29,8 @@ export function createApp() {
   app.use("/api/tenant", tenantRouter);
   app.use("/api/landlord", landlordRouter);
   app.use("/api/staff", staffRouter);
+  app.use("/api/admin", adminRouter);
+  app.use("/api/super-admin", superAdminRouter);
 
   app.use((_req, res) => {
     res.status(404).json({ error: "Not found" });

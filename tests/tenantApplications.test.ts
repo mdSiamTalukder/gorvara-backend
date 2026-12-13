@@ -427,6 +427,459 @@ describe("Tenant Applications API", () => {
       });
       assert.equal(res.status, 400);
     });
+
+    it("rejects duplicate application for same property+unit (no listing)", async () => {
+      const { login } = await createUserWithTenant({ email: unique("app-post-dup") });
+      const cookie = extractCookie(login);
+      const { property, unit } = await createPropertyUnit();
+
+      const first = await request(app).post("/api/tenant/applications").set("Cookie", cookie).send({
+        applicantName: "Dup Applicant",
+        mobile: "01700000000",
+        propertyId: property.id,
+        unitId: unit.id,
+      });
+      assert.equal(first.status, 201);
+
+      const second = await request(app).post("/api/tenant/applications").set("Cookie", cookie).send({
+        applicantName: "Dup Applicant Again",
+        mobile: "01700000000",
+        propertyId: property.id,
+        unitId: unit.id,
+      });
+      assert.equal(second.status, 409);
+      assert.equal(second.body.error, "Application already exists");
+    });
+
+    it("allows same property+unit for a different tenant", async () => {
+      const a = await createUserWithTenant({ email: unique("app-dup-a"), phone: "03111111111" });
+      const b = await createUserWithTenant({ email: unique("app-dup-b"), phone: "03222222222" });
+      const cookieA = extractCookie(a.login);
+      const cookieB = extractCookie(b.login);
+      const { property, unit } = await createPropertyUnit();
+
+      const first = await request(app).post("/api/tenant/applications").set("Cookie", cookieA).send({
+        applicantName: "A",
+        mobile: "01700000001",
+        propertyId: property.id,
+        unitId: unit.id,
+      });
+      assert.equal(first.status, 201);
+
+      const second = await request(app).post("/api/tenant/applications").set("Cookie", cookieB).send({
+        applicantName: "B",
+        mobile: "01700000002",
+        propertyId: property.id,
+        unitId: unit.id,
+      });
+      assert.equal(second.status, 201);
+    });
+
+    it("allows same tenant to apply for a different unit", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-post-diffunit") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property, unit } = await createPropertyUnit();
+      const unit2 = await prisma.crmUnit.create({
+        data: {
+          propertyId: property.id,
+          name: `U2-${runId}`,
+          rent: 16000,
+          status: "AVAILABLE",
+        },
+      });
+      createdUnitIds.push(unit2.id);
+
+      const first = await request(app).post("/api/tenant/applications").set("Cookie", cookie).send({
+        applicantName: "A",
+        mobile: "01700000003",
+        propertyId: property.id,
+        unitId: unit.id,
+      });
+      assert.equal(first.status, 201);
+
+      const second = await request(app).post("/api/tenant/applications").set("Cookie", cookie).send({
+        applicantName: "A",
+        mobile: "01700000003",
+        propertyId: property.id,
+        unitId: unit2.id,
+      });
+      assert.equal(second.status, 201);
+    });
+  });
+
+  describe("GET /api/tenant/applications/:id", () => {
+    it("returns 401 when unauthenticated", async () => {
+      const res = await request(app).get("/api/tenant/applications/some-id");
+      assert.equal(res.status, 401);
+    });
+
+    it("returns 403 for non-TENANT role", async () => {
+      const { login } = await createUserWithTenant({
+        email: unique("app-detail-ll"),
+        role: "LANDLORD",
+        linkTenant: false,
+      });
+      const cookie = extractCookie(login);
+      const res = await request(app)
+        .get("/api/tenant/applications/some-id")
+        .set("Cookie", cookie);
+      assert.equal(res.status, 403);
+      assert.equal(res.body.error, "Forbidden");
+    });
+
+    it("returns 403 when TENANT has no linked CrmTenant", async () => {
+      const { login } = await createUserWithTenant({
+        email: unique("app-detail-nolink"),
+        linkTenant: false,
+      });
+      const cookie = extractCookie(login);
+      const res = await request(app)
+        .get("/api/tenant/applications/some-id")
+        .set("Cookie", cookie);
+      assert.equal(res.status, 403);
+      assert.equal(res.body.error, "Tenant profile not linked");
+    });
+
+    it("returns own application with property and unit", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-detail-own") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property, unit } = await createPropertyUnit();
+      const appRow = await createApplication({
+        tenantId,
+        propertyId: property.id,
+        unitId: unit.id,
+        applicantName: "Detail Applicant",
+        status: "UNDER_REVIEW",
+      });
+
+      const res = await request(app)
+        .get(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie);
+
+      assert.equal(res.status, 200);
+      const application = res.body.application;
+      assert.equal(application.id, appRow.id);
+      assert.equal(application.applicantName, "Detail Applicant");
+      assert.equal(application.status, "UNDER_REVIEW");
+      assert.equal(application.propertyId, property.id);
+      assert.equal(application.unitId, unit.id);
+      assert.equal(application.property.id, property.id);
+      assert.equal(application.unit.id, unit.id);
+      assert.equal(application.unit.rent, "15000.00");
+    });
+
+    it("returns 404 for another tenant's application (IDOR)", async () => {
+      const a = await createUserWithTenant({ email: unique("app-detail-isoa"), phone: "04111111111" });
+      const b = await createUserWithTenant({ email: unique("app-detail-isob"), phone: "04222222222" });
+      assert.ok(b.tenantId);
+      const cookieA = extractCookie(a.login);
+      const appB = await createApplication({ tenantId: b.tenantId!, applicantName: "B" });
+
+      const res = await request(app)
+        .get(`/api/tenant/applications/${appB.id}`)
+        .set("Cookie", cookieA);
+
+      assert.equal(res.status, 404);
+      assert.equal(res.body.error, "Application not found");
+    });
+
+    it("returns 404 for a non-existent id", async () => {
+      const { login } = await createUserWithTenant({ email: unique("app-detail-404") });
+      const cookie = extractCookie(login);
+      const res = await request(app)
+        .get("/api/tenant/applications/does-not-exist")
+        .set("Cookie", cookie);
+      assert.equal(res.status, 404);
+    });
+  });
+
+  describe("POST /api/tenant/applications/:id/submit", () => {
+    it("returns 401 when unauthenticated", async () => {
+      const res = await request(app).post("/api/tenant/applications/some-id/submit");
+      assert.equal(res.status, 401);
+    });
+
+    it("returns 404 for another tenant's application", async () => {
+      const a = await createUserWithTenant({ email: unique("app-submit-isoa"), phone: "05111111111" });
+      const b = await createUserWithTenant({ email: unique("app-submit-isob"), phone: "05222222222" });
+      assert.ok(b.tenantId);
+      const cookieA = extractCookie(a.login);
+      const appB = await createApplication({ tenantId: b.tenantId!, status: "DRAFT", submittedAt: null });
+
+      const res = await request(app)
+        .post(`/api/tenant/applications/${appB.id}/submit`)
+        .set("Cookie", cookieA);
+      assert.equal(res.status, 404);
+    });
+
+    it("submits a DRAFT application and sets submittedAt", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-submit-ok") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({
+        tenantId,
+        status: "DRAFT",
+        submittedAt: null,
+      });
+
+      const res = await request(app)
+        .post(`/api/tenant/applications/${appRow.id}/submit`)
+        .set("Cookie", cookie);
+
+      assert.equal(res.status, 200);
+      assert.equal(res.body.application.status, "SUBMITTED");
+      assert.ok(res.body.application.submittedAt, "submittedAt must be set");
+
+      const row = await prisma.crmRentalApplication.findUnique({ where: { id: appRow.id } });
+      assert.equal(String(row?.status), "SUBMITTED");
+      assert.ok(row?.submittedAt);
+    });
+
+    it("preserves an existing submittedAt", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-submit-preserve") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const fixed = new Date("2027-02-02T00:00:00.000Z");
+      const appRow = await createApplication({
+        tenantId,
+        status: "DRAFT",
+        submittedAt: fixed,
+      });
+
+      const res = await request(app)
+        .post(`/api/tenant/applications/${appRow.id}/submit`)
+        .set("Cookie", cookie);
+
+      assert.equal(res.status, 200);
+      assert.equal(
+        new Date(res.body.application.submittedAt).toISOString(),
+        fixed.toISOString()
+      );
+    });
+
+    it("returns 409 when already SUBMITTED", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-submit-again") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "SUBMITTED" });
+
+      const res = await request(app)
+        .post(`/api/tenant/applications/${appRow.id}/submit`)
+        .set("Cookie", cookie);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.error, "Invalid status transition");
+    });
+
+    it("returns 409 when APPROVED", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-submit-appr") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "APPROVED" });
+
+      const res = await request(app)
+        .post(`/api/tenant/applications/${appRow.id}/submit`)
+        .set("Cookie", cookie);
+      assert.equal(res.status, 409);
+    });
+  });
+
+  describe("PATCH /api/tenant/applications/:id", () => {
+    it("returns 401 when unauthenticated", async () => {
+      const res = await request(app).patch("/api/tenant/applications/some-id").send({ applicantName: "X" });
+      assert.equal(res.status, 401);
+    });
+
+    it("returns 404 for another tenant's application", async () => {
+      const a = await createUserWithTenant({ email: unique("app-patch-isoa"), phone: "06111111111" });
+      const b = await createUserWithTenant({ email: unique("app-patch-isob"), phone: "06222222222" });
+      assert.ok(b.tenantId);
+      const cookieA = extractCookie(a.login);
+      const appB = await createApplication({ tenantId: b.tenantId!, status: "DRAFT", submittedAt: null });
+
+      const res = await request(app)
+        .patch(`/api/tenant/applications/${appB.id}`)
+        .set("Cookie", cookieA)
+        .send({ applicantName: "Hacked" });
+      assert.equal(res.status, 404);
+    });
+
+    it("edits editable fields while DRAFT", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-patch-ok") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({
+        tenantId,
+        applicantName: "Before Name",
+        status: "DRAFT",
+        submittedAt: null,
+      });
+
+      const res = await request(app)
+        .patch(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie)
+        .send({ applicantName: "After Name", occupation: "Engineer" });
+
+      assert.equal(res.status, 200);
+      assert.equal(res.body.application.applicantName, "After Name");
+      assert.equal(res.body.application.occupation, "Engineer");
+      assert.equal(res.body.application.status, "DRAFT");
+      assert.equal(res.body.application.tenantId, tenantId);
+    });
+
+    it("returns 409 when application is not DRAFT", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-patch-submitted") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "SUBMITTED" });
+
+      const res = await request(app)
+        .patch(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie)
+        .send({ applicantName: "Nope" });
+
+      assert.equal(res.status, 409);
+      assert.equal(res.body.error, "Application cannot be edited");
+    });
+
+    it("rejects forbidden fields", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-patch-forbidden") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "DRAFT", submittedAt: null });
+
+      const res = await request(app)
+        .patch(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie)
+        .send({ status: "APPROVED" });
+
+      assert.equal(res.status, 400);
+      assert.ok(res.body.details.some((d: string) => d.includes("status")));
+    });
+
+    it("rejects an empty body", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-patch-empty") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "DRAFT", submittedAt: null });
+
+      const res = await request(app)
+        .patch(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie)
+        .send({});
+
+      assert.equal(res.status, 400);
+    });
+
+    it("rejects an invalid relation id", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-patch-badrel") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "DRAFT", submittedAt: null });
+
+      const res = await request(app)
+        .patch(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie)
+        .send({ propertyId: "does-not-exist" });
+
+      assert.equal(res.status, 400);
+      assert.ok(res.body.details.some((d: string) => d.includes("propertyId")));
+    });
+  });
+
+  describe("DELETE /api/tenant/applications/:id", () => {
+    it("returns 401 when unauthenticated", async () => {
+      const res = await request(app).delete("/api/tenant/applications/some-id");
+      assert.equal(res.status, 401);
+    });
+
+    it("returns 404 for another tenant's application", async () => {
+      const a = await createUserWithTenant({ email: unique("app-del-isoa"), phone: "07111111111" });
+      const b = await createUserWithTenant({ email: unique("app-del-isob"), phone: "07222222222" });
+      assert.ok(b.tenantId);
+      const cookieA = extractCookie(a.login);
+      const appB = await createApplication({ tenantId: b.tenantId!, status: "DRAFT", submittedAt: null });
+
+      const res = await request(app)
+        .delete(`/api/tenant/applications/${appB.id}`)
+        .set("Cookie", cookieA);
+      assert.equal(res.status, 404);
+
+      const row = await prisma.crmRentalApplication.findUnique({ where: { id: appB.id } });
+      assert.ok(row, "application must still exist");
+    });
+
+    it("deletes a DRAFT application", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-del-draft") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({
+        tenantId,
+        status: "DRAFT",
+        submittedAt: null,
+      });
+
+      const res = await request(app)
+        .delete(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie);
+      assert.equal(res.status, 200);
+      assert.equal(res.body.success, true);
+
+      const row = await prisma.crmRentalApplication.findUnique({ where: { id: appRow.id } });
+      assert.equal(row, null);
+
+      const get = await request(app)
+        .get(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie);
+      assert.equal(get.status, 404);
+    });
+
+    it("deletes a SUBMITTED application", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-del-sub") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "SUBMITTED" });
+
+      const res = await request(app)
+        .delete(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie);
+      assert.equal(res.status, 200);
+
+      const row = await prisma.crmRentalApplication.findUnique({ where: { id: appRow.id } });
+      assert.equal(row, null);
+    });
+
+    it("returns 409 when APPROVED", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-del-appr") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "APPROVED" });
+
+      const res = await request(app)
+        .delete(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie);
+      assert.equal(res.status, 409);
+      assert.equal(res.body.error, "Application cannot be deleted");
+
+      const row = await prisma.crmRentalApplication.findUnique({ where: { id: appRow.id } });
+      assert.ok(row, "approved application must not be deleted");
+    });
+
+    it("returns 409 when REJECTED", async () => {
+      const { tenantId, login } = await createUserWithTenant({ email: unique("app-del-rej") });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const appRow = await createApplication({ tenantId, status: "REJECTED" });
+
+      const res = await request(app)
+        .delete(`/api/tenant/applications/${appRow.id}`)
+        .set("Cookie", cookie);
+      assert.equal(res.status, 409);
+
+      const row = await prisma.crmRentalApplication.findUnique({ where: { id: appRow.id } });
+      assert.ok(row);
+    });
   });
   });
 });
