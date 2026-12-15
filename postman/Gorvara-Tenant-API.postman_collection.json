@@ -30,6 +30,11 @@
       "key": "unit_id",
       "value": "",
       "type": "string"
+    },
+    {
+      "key": "lease_id",
+      "value": "",
+      "type": "string"
     }
   ],
   "item": [
@@ -262,6 +267,201 @@
                   "  pm.response.to.have.status(200);",
                   "  var json = pm.response.json();",
                   "  pm.expect(json.success).to.eql(true);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Leases",
+      "item": [
+        {
+          "name": "GET /api/tenant/leases",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/tenant/leases"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Leases listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.leases).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.total).to.eql(json.leases.length);",
+                  "  if (json.leases.length > 0) {",
+                  "    pm.expect(json.leases[0]).to.have.property('monthlyRent');",
+                  "    pm.expect(json.leases[0]).to.have.property('deposit');",
+                  "    pm.expect(json.leases[0]).to.have.property('status');",
+                  "    pm.expect(json.leases[0]).to.have.property('property');",
+                  "    pm.expect(json.leases[0]).to.have.property('unit');",
+                  "    pm.collectionVariables.set('lease_id', json.leases[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/tenant/leases/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/tenant/leases/{{lease_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Lease detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.lease).to.have.property('id');",
+                  "  pm.expect(json.lease).to.have.property('startDate');",
+                  "  pm.expect(json.lease).to.have.property('monthlyRent');",
+                  "  pm.expect(json.lease).to.have.property('deposit');",
+                  "  pm.expect(json.lease).to.have.property('status');",
+                  "  pm.expect(json.lease).to.have.property('property');",
+                  "  pm.expect(json.lease).to.have.property('unit');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Payments",
+      "item": [
+        {
+          "name": "POST /api/tenant/payments",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/tenant/payments",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invoiceId\": \"{{invoice_id}}\",\n  \"amount\": 5000,\n  \"method\": \"BANK_TRANSFER\",\n  \"transactionId\": \"TXN-123456\",\n  \"reference\": \"REF-789\",\n  \"notes\": \"Rent payment for January\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Payment initiated (PENDING)\", function () {",
+                  "  pm.response.to.have.status(201);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.payment).to.have.property('id');",
+                  "  pm.expect(json.payment.status).to.eql('PENDING');",
+                  "  pm.expect(json.payment.amount).to.eql('5000.00');",
+                  "  pm.expect(json.payment.method).to.eql('BANK_TRANSFER');",
+                  "  pm.collectionVariables.set('payment_id', json.payment.id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Property Browsing",
+      "item": [
+        {
+          "name": "GET /api/tenant/available-properties",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/tenant/available-properties"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Available properties listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.properties).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  if (json.properties.length > 0) {",
+                  "    pm.expect(json.properties[0]).to.have.property('availableUnitCount');",
+                  "    pm.expect(json.properties[0]).to.not.have.property('ownerId');",
+                  "    pm.collectionVariables.set('property_id', json.properties[0].id);",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/tenant/properties/:id/units",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Cookie",
+                "value": "gorvara_session={{auth_token}}"
+              }
+            ],
+            "url": "{{base_url}}/api/tenant/properties/{{property_id}}/units"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Available units listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.units).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  if (json.units.length > 0) {",
+                  "    pm.expect(json.units[0]).to.have.property('rent');",
+                  "    pm.expect(json.units[0].rent).to.be.a('string');",
+                  "    pm.expect(json.units[0].status).to.eql('AVAILABLE');",
+                  "  }",
                   "});"
                 ],
                 "type": "text/javascript"

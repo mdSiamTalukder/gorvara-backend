@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Gorvara Staff API",
-    "description": "Complete Staff API collection for Gorvara Backend — includes all 17 staff self-service endpoints and 5 new ADMIN staff management endpoints.",
+    "description": "Complete Staff API collection for Gorvara Backend — includes all staff self-service endpoints, ADMIN staff management endpoints, and payment endpoints.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
     "version": "1.0.0"
   },
@@ -12,7 +12,8 @@
     { "key": "maintenance_id", "value": "", "type": "string" },
     { "key": "document_id", "value": "", "type": "string" },
     { "key": "notification_id", "value": "", "type": "string" },
-    { "key": "admin_staff_id", "value": "", "type": "string" }
+    { "key": "admin_staff_id", "value": "", "type": "string" },
+    { "key": "payment_id", "value": "", "type": "string" }
   ],
   "item": [
     {
@@ -193,6 +194,165 @@
                 "exec": [
                   "pm.test(\"Collection create response\", function () {",
                   "  pm.expect(pm.response.code).to.be.oneOf([201, 404]);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "GET /api/staff/collections/:id",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/collections/{{collection_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Collection detail retrieved\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.collection).to.have.property('id');",
+                  "  pm.expect(json.collection.invoice).to.be.an('object');",
+                  "  pm.expect(json.collection.collectedBy).to.be.an('object');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/staff/collections/:id",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/collections/{{collection_id}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"reference\": \"UPD-REF\",\n  \"notes\": \"Updated notes\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Collection updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.collection.reference).to.equal(\"UPD-REF\");",
+                  "  pm.expect(json.collection.notes).to.equal(\"Updated notes\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "DELETE /api/staff/collections/:id",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/collections/{{collection_id}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Collection deleted\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.message).to.equal(\"Collection deleted\");",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Staff Payments",
+      "item": [
+        {
+          "name": "GET /api/staff/payments",
+          "request": {
+            "method": "GET",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/payments?page=1&limit=20&status=COMPLETED&method=CASH"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Payments listed\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.payments).to.be.an('array');",
+                  "  pm.expect(json.total).to.be.a('number');",
+                  "  pm.expect(json.page).to.be.a('number');",
+                  "  pm.expect(json.limit).to.be.a('number');",
+                  "  pm.expect(json.totalPages).to.be.a('number');",
+                  "  if (json.payments.length > 0) {",
+                  "    pm.expect(json.payments[0]).to.have.property('id');",
+                  "    pm.expect(json.payments[0]).to.have.property('invoiceNumber');",
+                  "    pm.expect(json.payments[0]).to.have.property('amount');",
+                  "    pm.expect(json.payments[0]).to.have.property('method');",
+                  "    pm.expect(json.payments[0]).to.have.property('status');",
+                  "    pm.expect(json.payments[0]).to.have.property('invoice');",
+                  "  }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ]
+        },
+        {
+          "name": "PATCH /api/staff/payments/:id/status",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Cookie", "value": "gorvara_session={{auth_token}}" }
+            ],
+            "url": "{{base_url}}/api/staff/payments/{{payment_id}}/status",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"COMPLETED\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test(\"Payment status updated\", function () {",
+                  "  pm.response.to.have.status(200);",
+                  "  var json = pm.response.json();",
+                  "  pm.expect(json.payment).to.have.property('id');",
+                  "  pm.expect(json.payment.status).to.be.oneOf(['COMPLETED', 'FAILED']);",
                   "});"
                 ],
                 "type": "text/javascript"

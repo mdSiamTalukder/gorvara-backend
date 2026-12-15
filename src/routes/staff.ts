@@ -231,6 +231,385 @@ staffRouter.post("/collections", requireAuth, requireRole("STAFF"), async (req, 
   }
 });
 
+staffRouter.get("/collections/:id", requireAuth, requireRole("STAFF"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+
+    const staff = await resolveOwnStaff(req.user.id);
+    if (!staff) return res.status(403).json({ error: "Staff profile not linked" });
+
+    const id = getRouteId(req, res);
+    if (id === null) return;
+
+    const propertyIds = await getStaffAssignedPropertyIds(staff.id);
+    if (propertyIds.length === 0) return res.status(404).json({ error: "Collection not found or not authorized" });
+
+    const collection = await prisma.crmCollection.findFirst({
+      where: { id, invoice: { propertyId: { in: propertyIds } } },
+      include: {
+        invoice: {
+          select: {
+            id: true,
+            invoiceNumber: true,
+            title: true,
+            amount: true,
+            paidAmount: true,
+            status: true,
+            propertyId: true,
+            tenantId: true,
+            property: { select: { id: true, name: true, address: true, city: true } },
+            tenant: { select: { id: true, name: true, phone: true, email: true } },
+          },
+        },
+        payment: {
+          select: {
+            id: true,
+            amount: true,
+            method: true,
+            status: true,
+            transactionId: true,
+            paidAt: true,
+          },
+        },
+        collectedBy: { select: { id: true, name: true, email: true } },
+      },
+    });
+
+    if (!collection) return res.status(404).json({ error: "Collection not found or not authorized" });
+
+    res.status(200).json({ collection });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+staffRouter.patch("/collections/:id", requireAuth, requireRole("STAFF"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+
+    const staff = await resolveOwnStaff(req.user.id);
+    if (!staff) return res.status(403).json({ error: "Staff profile not linked" });
+
+    const id = getRouteId(req, res);
+    if (id === null) return;
+
+    const body = req.body as Record<string, unknown>;
+    const reference = typeof body.reference === "string" ? body.reference.trim() : undefined;
+    const notes = typeof body.notes === "string" ? body.notes.trim() : undefined;
+
+    if (reference === undefined && notes === undefined) {
+      return res.status(400).json({ error: "Validation failed", details: ["reference or notes required"] });
+    }
+
+    const propertyIds = await getStaffAssignedPropertyIds(staff.id);
+    if (propertyIds.length === 0) return res.status(404).json({ error: "Collection not found or not authorized" });
+
+    const collection = await prisma.crmCollection.findFirst({
+      where: { id, invoice: { propertyId: { in: propertyIds } } },
+    });
+
+    if (!collection) return res.status(404).json({ error: "Collection not found or not authorized" });
+
+    const updated = await prisma.crmCollection.update({
+      where: { id },
+      data: {
+        ...(reference !== undefined ? { reference } : {}),
+        ...(notes !== undefined ? { notes } : {}),
+      },
+    });
+
+    res.status(200).json({ collection: updated });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+staffRouter.delete("/collections/:id", requireAuth, requireRole("STAFF"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+
+    const staff = await resolveOwnStaff(req.user.id);
+    if (!staff) return res.status(403).json({ error: "Staff profile not linked" });
+
+    const id = getRouteId(req, res);
+    if (id === null) return;
+
+    const propertyIds = await getStaffAssignedPropertyIds(staff.id);
+    if (propertyIds.length === 0) return res.status(404).json({ error: "Collection not found or not authorized" });
+
+    const collection = await prisma.crmCollection.findFirst({
+      where: { id, invoice: { propertyId: { in: propertyIds } } },
+      include: {
+        invoice: {
+          select: {
+            id: true,
+            amount: true,
+            paidAmount: true,
+            status: true,
+            propertyId: true,
+          },
+        },
+      },
+    });
+
+    if (!collection) return res.status(404).json({ error: "Collection not found or not authorized" });
+
+    // Safe deletion: reverse the financial impact on the invoice.
+    const collectionAmount = Number(collection.amount);
+    const invoicePaidAmount = Number(collection.invoice.paidAmount);
+    const invoiceAmount = Number(collection.invoice.amount);
+    const newPaid = invoicePaidAmount - collectionAmount;
+
+    if (newPaid < -0.0001) {
+      return res.status(400).json({ error: "Validation failed", details: ["Cannot delete collection: invoice paid amount would go negative"] });
+    }
+
+    let status: "UNPAID" | "PARTIALLY_PAID" | "PAID" = "UNPAID";
+    if (newPaid >= invoiceAmount - 0.0001) status = "PAID";
+    else if (newPaid > 0) status = "PARTIALLY_PAID";
+
+    await prisma.$transaction(async (tx) => {
+      await tx.crmCollection.delete({ where: { id } });
+      await tx.crmInvoice.update({
+        where: { id: collection.invoice.id },
+        data: { paidAmount: newPaid, status },
+      });
+    });
+
+    res.status(200).json({ message: "Collection deleted", invoiceId: collection.invoice.id });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// ==========================================
+// STAFF PAYMENTS
+// ==========================================
+
+staffRouter.get("/payments", requireAuth, requireRole("STAFF"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+
+    const staff = await resolveOwnStaff(req.user.id);
+    if (!staff) return res.status(403).json({ error: "Staff profile not linked" });
+
+    const propertyIds = await getStaffAssignedPropertyIds(staff.id);
+    if (propertyIds.length === 0) return res.status(200).json({ payments: [], total: 0, page: 1, limit: 20, totalPages: 0 });
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const skip = (page - 1) * limit;
+
+    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    const method = typeof req.query.method === "string" ? req.query.method : undefined;
+
+    const where: Record<string, unknown> = {
+      invoice: { propertyId: { in: propertyIds } },
+    };
+    if (status) where.status = status;
+    if (method) where.method = method;
+
+    const [payments, total] = await Promise.all([
+      prisma.crmPayment.findMany({
+        where,
+        orderBy: { paidAt: "desc" },
+        skip,
+        take: limit,
+        include: {
+          invoice: {
+            select: {
+              id: true,
+              invoiceNumber: true,
+              title: true,
+              amount: true,
+              paidAmount: true,
+              status: true,
+              propertyId: true,
+              tenantId: true,
+              property: {
+                select: { id: true, name: true, address: true, city: true },
+              },
+              tenant: {
+                select: { id: true, name: true, phone: true, email: true },
+              },
+            },
+          },
+        },
+      }),
+      prisma.crmPayment.count({ where }),
+    ]);
+
+    const items = payments.map((p) => ({
+      id: p.id,
+      invoiceId: p.invoiceId,
+      invoiceNumber: p.invoice.invoiceNumber,
+      invoiceTitle: p.invoice.title,
+      amount: Number(p.amount),
+      method: String(p.method),
+      status: String(p.status),
+      transactionId: p.transactionId,
+      reference: p.reference,
+      paidAt: p.paidAt,
+      notes: p.notes,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+      invoice: {
+        id: p.invoice.id,
+        invoiceNumber: p.invoice.invoiceNumber,
+        title: p.invoice.title,
+        amount: Number(p.invoice.amount),
+        paidAmount: Number(p.invoice.paidAmount),
+        status: String(p.invoice.status),
+        propertyId: p.invoice.propertyId,
+        tenantId: p.invoice.tenantId,
+        property: p.invoice.property,
+        tenant: p.invoice.tenant,
+      },
+    }));
+
+    res.status(200).json({
+      payments: items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+staffRouter.patch("/payments/:id/status", requireAuth, requireRole("STAFF"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+
+    const staff = await resolveOwnStaff(req.user.id);
+    if (!staff) return res.status(403).json({ error: "Staff profile not linked" });
+
+    const id = getRouteId(req, res);
+    if (id === null) return;
+
+    const body = req.body as Record<string, unknown>;
+    const newStatus = typeof body.status === "string" ? body.status : "";
+
+    if (newStatus !== "COMPLETED" && newStatus !== "FAILED") {
+      return res.status(400).json({ error: "Validation failed", details: ["status must be COMPLETED or FAILED"] });
+    }
+
+    const propertyIds = await getStaffAssignedPropertyIds(staff.id);
+
+    const payment = await prisma.crmPayment.findFirst({
+      where: { id, invoice: { propertyId: { in: propertyIds } } },
+      include: {
+        invoice: {
+          select: {
+            id: true,
+            amount: true,
+            paidAmount: true,
+            status: true,
+            propertyId: true,
+          },
+        },
+      },
+    });
+
+    if (!payment) return res.status(404).json({ error: "Payment not found" });
+
+    const currentStatus = String(payment.status);
+
+    // Idempotent: same status → no financial changes
+    if (currentStatus === newStatus) {
+      return res.status(200).json({
+        payment: {
+          id: payment.id,
+          invoiceId: payment.invoiceId,
+          amount: Number(payment.amount),
+          method: String(payment.method),
+          status: String(payment.status),
+          transactionId: payment.transactionId,
+          reference: payment.reference,
+          notes: payment.notes,
+          paidAt: payment.paidAt,
+          createdAt: payment.createdAt,
+          updatedAt: payment.updatedAt,
+        },
+        message: `Payment already ${newStatus}.`,
+      });
+    }
+
+    // Invalid transition: COMPLETED → FAILED (cannot reverse completed payment)
+    if (currentStatus === "COMPLETED" && newStatus === "FAILED") {
+      return res.status(400).json({ error: "Validation failed", details: ["Cannot change COMPLETED payment to FAILED"] });
+    }
+
+    // Valid transitions: PENDING → COMPLETED, PENDING → FAILED, FAILED → COMPLETED
+    if (currentStatus !== "PENDING" && currentStatus !== "FAILED") {
+      return res.status(400).json({ error: "Validation failed", details: ["Cannot change status from " + currentStatus] });
+    }
+
+    const invoiceAmount = Number(payment.invoice.amount);
+    const invoicePaidAmount = Number(payment.invoice.paidAmount);
+    const paymentAmount = Number(payment.amount);
+
+    const updatedPayment = await prisma.$transaction(async (tx) => {
+      const updated = await tx.crmPayment.update({
+        where: { id: payment.id },
+        data: { status: newStatus as "COMPLETED" | "FAILED" },
+      });
+
+      if (newStatus === "COMPLETED") {
+        const newPaid = invoicePaidAmount + paymentAmount;
+        let invoiceStatus: "UNPAID" | "PARTIALLY_PAID" | "PAID" = "UNPAID";
+        if (newPaid >= invoiceAmount - 0.0001) invoiceStatus = "PAID";
+        else if (newPaid > 0) invoiceStatus = "PARTIALLY_PAID";
+
+        await tx.crmInvoice.update({
+          where: { id: payment.invoiceId },
+          data: { paidAmount: newPaid, status: invoiceStatus },
+        });
+
+        // Create or sync collection record
+        const existingCollection = await tx.crmCollection.findUnique({
+          where: { paymentId: payment.id },
+        });
+        if (!existingCollection) {
+          await tx.crmCollection.create({
+            data: {
+              invoiceId: payment.invoiceId,
+              paymentId: payment.id,
+              collectedById: req.user!.id,
+              amount: paymentAmount,
+              reference: payment.reference ?? null,
+              notes: payment.notes ?? null,
+            },
+          });
+        }
+      }
+
+      return updated;
+    });
+
+    res.status(200).json({
+      payment: {
+        id: updatedPayment.id,
+        invoiceId: updatedPayment.invoiceId,
+        amount: Number(updatedPayment.amount),
+        method: String(updatedPayment.method),
+        status: String(updatedPayment.status),
+        transactionId: updatedPayment.transactionId,
+        reference: updatedPayment.reference,
+        notes: updatedPayment.notes,
+        paidAt: updatedPayment.paidAt,
+        createdAt: updatedPayment.createdAt,
+        updatedAt: updatedPayment.updatedAt,
+      },
+      message: `Payment status changed to ${newStatus}.`,
+    });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
 // ==========================================
 // STAFF MAINTENANCE
 // ==========================================

@@ -204,12 +204,10 @@ before(async () => {
 });
 
 after(async () => {
-  if (createdPaymentIds.length > 0) {
-    await prisma.crmPayment.deleteMany({
-      where: { id: { in: createdPaymentIds } },
-    });
-  }
   if (createdInvoiceIds.length > 0) {
+    await prisma.crmPayment.deleteMany({
+      where: { invoiceId: { in: createdInvoiceIds } },
+    });
     await prisma.crmInvoice.deleteMany({
       where: { id: { in: createdInvoiceIds } },
     });
@@ -482,6 +480,336 @@ describe("Tenant Payments API", () => {
       assert.equal(p.method, "MOBILE_BANKING");
       assert.equal(p.transactionId, null);
       assert.equal(p.reference, null);
+    });
+  });
+
+  describe("POST /api/tenant/payments — initiation", () => {
+    it("initiates a payment with PENDING status → 201", async () => {
+      const email = unique("pay-init");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property, unit } = await createPropertyUnit();
+      const lease = await createLease({
+        tenantId,
+        propertyId: property.id,
+        unitId: unit.id,
+        startDate: new Date("2026-01-01T00:00:00.000Z"),
+      });
+
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        leaseId: lease.id,
+        invoiceNumber: `INV-INIT-${runId}`,
+        amount: 10000,
+        paidAmount: 0,
+        status: "UNPAID",
+      });
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({
+          invoiceId: invoice.id,
+          amount: 5000,
+          method: "BANK_TRANSFER",
+          transactionId: `TXN-${runId}`,
+          reference: `REF-${runId}`,
+        });
+
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+      assert.equal(res.body.payment.status, "PENDING");
+      assert.equal(res.body.payment.invoiceId, invoice.id);
+      assert.equal(res.body.payment.amount, "5000.00");
+      assert.equal(res.body.payment.method, "BANK_TRANSFER");
+      assert.equal(res.body.payment.transactionId, `TXN-${runId}`);
+      assert.equal(res.body.payment.reference, `REF-${runId}`);
+      assert.equal(res.body.message, "Payment initiated. Status: PENDING.");
+      createdPaymentIds.push(res.body.payment.id);
+    });
+
+    it("returns 401 when unauthenticated", async () => {
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .send({ invoiceId: "some-id", amount: 100, method: "CASH" });
+      assert.equal(res.status, 401);
+      assert.equal(res.body.error, "Authentication required");
+    });
+
+    it("returns 403 for non-TENANT role", async () => {
+      const email = unique("pay-landlord2");
+      const { login } = await createUserWithTenant({
+        email,
+        role: "LANDLORD",
+      });
+      assert.equal(login.status, 200);
+      const cookie = extractCookie(login);
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: "some-id", amount: 100, method: "CASH" });
+
+      assert.equal(res.status, 403);
+      assert.equal(res.body.error, "Forbidden");
+    });
+
+    it("returns 403 when TENANT has no linked CrmTenant", async () => {
+      const email = unique("pay-no-link2");
+      const { login } = await createUserWithTenant({
+        email,
+        linkTenant: false,
+      });
+      assert.equal(login.status, 200);
+      const cookie = extractCookie(login);
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: "some-id", amount: 100, method: "CASH" });
+
+      assert.equal(res.status, 403);
+      assert.equal(res.body.error, "Tenant profile not linked");
+    });
+
+    it("rejects payment for another tenant's invoice → 404", async () => {
+      const a = await createUserWithTenant({
+        email: unique("pay-iso-a2"),
+        phone: "01555555555",
+      });
+      const b = await createUserWithTenant({
+        email: unique("pay-iso-b2"),
+        phone: "01666666666",
+      });
+      assert.ok(a.tenantId);
+      assert.ok(b.tenantId);
+      const cookieA = extractCookie(a.login);
+
+      const { property } = await createPropertyUnit();
+      const invB = await createInvoice({
+        tenantId: b.tenantId!,
+        propertyId: property.id,
+        invoiceNumber: `INV-ISO2-${runId}`,
+        amount: 5000,
+        paidAmount: 0,
+      });
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookieA)
+        .send({ invoiceId: invB.id, amount: 100, method: "CASH" });
+
+      assert.equal(res.status, 404);
+      assert.equal(res.body.error, "Invoice not found");
+    });
+
+    it("returns 400 for invalid invoice ID", async () => {
+      const email = unique("pay-inv");
+      const { login } = await createUserWithTenant({ email });
+      assert.ok(login.status === 200);
+      const cookie = extractCookie(login);
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: "", amount: 100, method: "CASH" });
+
+      assert.equal(res.status, 400);
+      assert.equal(res.body.error, "Validation failed");
+      assert.ok(res.body.details.some((d: string) => d.includes("invoiceId")));
+    });
+
+    it("returns 400 for zero amount", async () => {
+      const email = unique("pay-zero");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-ZERO-${runId}`,
+        amount: 1000,
+        paidAmount: 0,
+      });
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: invoice.id, amount: 0, method: "CASH" });
+
+      assert.equal(res.status, 400);
+      assert.ok(res.body.details.some((d: string) => d.includes("amount")));
+    });
+
+    it("returns 400 for negative amount", async () => {
+      const email = unique("pay-neg");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-NEG-${runId}`,
+        amount: 1000,
+        paidAmount: 0,
+      });
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: invoice.id, amount: -100, method: "CASH" });
+
+      assert.equal(res.status, 400);
+    });
+
+    it("returns 400 for invalid payment method", async () => {
+      const email = unique("pay-method");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-METHOD-${runId}`,
+        amount: 1000,
+        paidAmount: 0,
+      });
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: invoice.id, amount: 100, method: "CRYPTO" });
+
+      assert.equal(res.status, 400);
+      assert.ok(res.body.details.some((d: string) => d.includes("method")));
+    });
+
+    it("returns 400 when amount exceeds remaining invoice balance", async () => {
+      const email = unique("pay-excess");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-EXCESS-${runId}`,
+        amount: 1000,
+        paidAmount: 900,
+      });
+
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: invoice.id, amount: 200, method: "CASH" });
+
+      assert.equal(res.status, 400);
+      assert.ok(
+        res.body.details.some((d: string) =>
+          d.includes("remaining invoice balance")
+        )
+      );
+    });
+
+    it("does not change invoice paidAmount or status after initiation", async () => {
+      const email = unique("pay-nochange");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-NOCHANGE-${runId}`,
+        amount: 1000,
+        paidAmount: 0,
+        status: "UNPAID",
+      });
+
+      const before = await prisma.crmInvoice.findUnique({
+        where: { id: invoice.id },
+        select: { paidAmount: true, status: true },
+      });
+      assert.ok(before);
+      assert.equal(Number(before.paidAmount), 0);
+      assert.equal(before.status, "UNPAID");
+
+      await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: invoice.id, amount: 500, method: "CASH" });
+
+      const after = await prisma.crmInvoice.findUnique({
+        where: { id: invoice.id },
+        select: { paidAmount: true, status: true },
+      });
+      assert.ok(after);
+      assert.equal(Number(after.paidAmount), 0);
+      assert.equal(after.status, "UNPAID");
+    });
+
+    it("does not create a CrmCollection record", async () => {
+      const email = unique("pay-nocollection");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-NOCOLL-${runId}`,
+        amount: 1000,
+        paidAmount: 0,
+      });
+
+      const collectionsBefore = await prisma.crmCollection.count({
+        where: { invoiceId: invoice.id },
+      });
+      assert.equal(collectionsBefore, 0);
+
+      await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({ invoiceId: invoice.id, amount: 500, method: "CASH" });
+
+      const collectionsAfter = await prisma.crmCollection.count({
+        where: { invoiceId: invoice.id },
+      });
+      assert.equal(collectionsAfter, 0);
+    });
+
+    it("ignores client-supplied tenantId in body (IDOR guard)", async () => {
+      const email = unique("pay-idor-body");
+      const { tenantId, login } = await createUserWithTenant({ email });
+      assert.ok(tenantId);
+      const cookie = extractCookie(login);
+      const { property } = await createPropertyUnit();
+      const invoice = await createInvoice({
+        tenantId,
+        propertyId: property.id,
+        invoiceNumber: `INV-IDOR-BODY-${runId}`,
+        amount: 1000,
+        paidAmount: 0,
+      });
+
+      // Send a different tenantId in body - should be ignored
+      const res = await request(app)
+        .post("/api/tenant/payments")
+        .set("Cookie", cookie)
+        .send({
+          invoiceId: invoice.id,
+          amount: 100,
+          method: "CASH",
+          tenantId: "some-other-tenant-id",
+        });
+
+      assert.equal(res.status, 201);
+      assert.equal(res.body.payment.invoiceId, invoice.id);
+      createdPaymentIds.push(res.body.payment.id);
     });
   });
 });

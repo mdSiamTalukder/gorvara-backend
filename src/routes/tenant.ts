@@ -393,6 +393,428 @@ tenantRouter.get(
   }
 );
 
+const TENANT_LEASE_SELECT = {
+  id: true,
+  propertyId: true,
+  unitId: true,
+  startDate: true,
+  endDate: true,
+  monthlyRent: true,
+  deposit: true,
+  status: true,
+  notes: true,
+  createdAt: true,
+  updatedAt: true,
+  property: {
+    select: {
+      id: true,
+      name: true,
+      address: true,
+      city: true,
+      type: true,
+    },
+  },
+  unit: {
+    select: {
+      id: true,
+      name: true,
+      floor: true,
+      bedrooms: true,
+      bathrooms: true,
+      area: true,
+      rent: true,
+      status: true,
+    },
+  },
+};
+
+type TenantLeaseListItem = {
+  id: string;
+  propertyId: string;
+  unitId: string;
+  startDate: Date;
+  endDate: Date | null;
+  monthlyRent: string;
+  deposit: string;
+  status: string;
+  notes: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  property: {
+    id: string;
+    name: string;
+    address: string | null;
+    city: string | null;
+    type: string | null;
+  } | null;
+  unit: {
+    id: string;
+    name: string;
+    floor: string | null;
+    bedrooms: number | null;
+    bathrooms: number | null;
+    area: number | null;
+    rent: string;
+    status: string;
+  } | null;
+};
+
+type TenantLeaseSelectedRow = {
+  id: string;
+  propertyId: string;
+  unitId: string;
+  startDate: Date;
+  endDate: Date | null;
+  monthlyRent: unknown;
+  deposit: unknown;
+  status: unknown;
+  notes: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+  property: {
+    id: string;
+    name: string;
+    address: string | null;
+    city: string | null;
+    type: string | null;
+  };
+  unit: {
+    id: string;
+    name: string;
+    floor: string | null;
+    bedrooms: number | null;
+    bathrooms: number | null;
+    area: number | null;
+    rent: unknown;
+    status: unknown;
+  };
+};
+
+function toTenantLeaseListItem(lease: TenantLeaseSelectedRow): TenantLeaseListItem {
+  return {
+    id: lease.id,
+    propertyId: lease.propertyId,
+    unitId: lease.unitId,
+    startDate: lease.startDate,
+    endDate: lease.endDate,
+    monthlyRent: toMoneyString(lease.monthlyRent),
+    deposit: toMoneyString(lease.deposit),
+    status: String(lease.status),
+    notes: lease.notes,
+    createdAt: lease.createdAt,
+    updatedAt: lease.updatedAt,
+    property: lease.property
+      ? {
+          id: lease.property.id,
+          name: lease.property.name,
+          address: lease.property.address,
+          city: lease.property.city,
+          type: lease.property.type,
+        }
+      : null,
+    unit: lease.unit
+      ? {
+          id: lease.unit.id,
+          name: lease.unit.name,
+          floor: lease.unit.floor,
+          bedrooms: lease.unit.bedrooms,
+          bathrooms: lease.unit.bathrooms,
+          area: lease.unit.area,
+          rent: toMoneyString(lease.unit.rent),
+          status: String(lease.unit.status),
+        }
+      : null,
+  };
+}
+
+/**
+ * GET /api/tenant/leases
+ *
+ * Lists only the authenticated TENANT's leases (IDOR-safe via resolveOwnTenant).
+ * Client-supplied tenantId is ignored. Includes Property/Unit info.
+ */
+tenantRouter.get(
+  "/leases",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const leases = await prisma.crmLease.findMany({
+        where: { tenantId: tenant.id },
+        select: TENANT_LEASE_SELECT,
+        orderBy: { createdAt: "desc" },
+      });
+
+      const items = leases.map(toTenantLeaseListItem);
+
+      res.status(200).json({
+        leases: items,
+        total: items.length,
+      });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * GET /api/tenant/leases/:id
+ *
+ * Returns one lease owned by the authenticated TENANT only (IDOR-safe).
+ * 404 when the lease does not exist or belongs to another tenant.
+ */
+tenantRouter.get(
+  "/leases/:id",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const lease = await prisma.crmLease.findFirst({
+        where: { id: String(req.params.id), tenantId: tenant.id },
+        select: TENANT_LEASE_SELECT,
+      });
+      if (!lease) {
+        res.status(404).json({ error: "Lease not found" });
+        return;
+      }
+
+      res.status(200).json({
+        lease: toTenantLeaseListItem(lease),
+      });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * GET /api/tenant/properties
+ *
+ * Properties the authenticated TENANT is linked to — via lease, rental
+ * application, invoice, or assigned unit. IDOR-safe: the tenant is resolved
+ * from the authenticated user only; no client-supplied ids are accepted.
+ * Returns only the authenticated tenant's own links, never other tenants'
+ * data. Empty link set → `{ properties: [], total: 0 }`.
+ */
+tenantRouter.get(
+  "/properties",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const [leases, applications, invoices, unit] = await Promise.all([
+        prisma.crmLease.findMany({
+          where: { tenantId: tenant.id },
+          select: { propertyId: true },
+        }),
+        prisma.crmRentalApplication.findMany({
+          where: { tenantId: tenant.id },
+          select: { propertyId: true },
+        }),
+        prisma.crmInvoice.findMany({
+          where: { tenantId: tenant.id },
+          select: { propertyId: true },
+        }),
+        tenant.unitId
+          ? prisma.crmUnit.findUnique({
+              where: { id: tenant.unitId },
+              select: { propertyId: true },
+            })
+          : Promise.resolve(null),
+      ]);
+
+      const propertyIds = [
+        ...new Set([
+          ...leases.map((l) => l.propertyId),
+          ...applications
+            .map((a) => a.propertyId)
+            .filter((id): id is string => id !== null),
+          ...invoices.map((i) => i.propertyId),
+          ...(unit ? [unit.propertyId] : []),
+        ]),
+      ];
+
+      const properties = await prisma.crmProperty.findMany({
+        where: { id: { in: propertyIds } },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          address: true,
+          city: true,
+          country: true,
+          description: true,
+          totalUnits: true,
+          isActive: true,
+          createdAt: true,
+          updatedAt: true,
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      res.status(200).json({
+        properties,
+        total: properties.length,
+      });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * GET /api/tenant/available-properties
+ *
+ * Public browsing list for prospective tenants: active properties having
+ * at least one AVAILABLE unit. Returns only safe marketing fields —
+ * never ownerId or other internal fields. Requires an authenticated
+ * TENANT with a linked profile (same gate as other tenant endpoints);
+ * browsing is not scoped to the tenant's existing property links.
+ */
+tenantRouter.get(
+  "/available-properties",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const properties = await prisma.crmProperty.findMany({
+        where: { isActive: true, units: { some: { status: "AVAILABLE" } } },
+        select: {
+          id: true,
+          name: true,
+          type: true,
+          address: true,
+          city: true,
+          country: true,
+          description: true,
+          _count: { select: { units: { where: { status: "AVAILABLE" } } } },
+        },
+        orderBy: { createdAt: "desc" },
+      });
+
+      res.status(200).json({
+        properties: properties.map((p) => ({
+          id: p.id,
+          name: p.name,
+          type: p.type,
+          address: p.address,
+          city: p.city,
+          country: p.country,
+          description: p.description,
+          availableUnitCount: p._count.units,
+        })),
+        total: properties.length,
+      });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+/**
+ * GET /api/tenant/properties/:id/units
+ *
+ * Available units of an active property, for the tenant browse → apply
+ * flow. Inactive or unknown properties return 404 (existence of inactive
+ * properties is not disclosed); an active property with no available
+ * units returns an empty list. Only safe unit fields are returned.
+ */
+tenantRouter.get(
+  "/properties/:id/units",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const property = await prisma.crmProperty.findFirst({
+        where: { id: String(req.params.id), isActive: true },
+        select: { id: true },
+      });
+      if (!property) {
+        res.status(404).json({ error: "Property not found" });
+        return;
+      }
+
+      const units = await prisma.crmUnit.findMany({
+        where: { propertyId: property.id, status: "AVAILABLE" },
+        select: {
+          id: true,
+          propertyId: true,
+          name: true,
+          floor: true,
+          bedrooms: true,
+          bathrooms: true,
+          area: true,
+          rent: true,
+          status: true,
+        },
+        orderBy: { createdAt: "asc" },
+      });
+
+      res.status(200).json({
+        units: units.map((u) => ({ ...u, rent: toMoneyString(u.rent) })),
+        total: units.length,
+      });
+    } catch {
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
 type TenantApplicationListItem = {
   id: string;
   applicantName: string;
@@ -1852,6 +2274,136 @@ tenantRouter.patch(
         res.status(409).json({ error: "Unable to update profile" });
         return;
       }
+      res.status(500).json({ error: "Internal server error" });
+    }
+  }
+);
+
+// POST /api/tenant/payments — initiate a payment (PENDING only)
+tenantRouter.post(
+  "/payments",
+  requireAuth,
+  requireRole("TENANT"),
+  async (req, res) => {
+    try {
+      if (!req.user) {
+        res.status(401).json({ error: "Authentication required" });
+        return;
+      }
+
+      const tenant = await resolveOwnTenant(req.user.id);
+      if (!tenant) {
+        res.status(403).json({ error: "Tenant profile not linked" });
+        return;
+      }
+
+      const body = req.body as Record<string, unknown>;
+      const invoiceId =
+        typeof body.invoiceId === "string" ? body.invoiceId.trim() : "";
+      const amount = body.amount !== undefined ? Number(body.amount) : NaN;
+      const method =
+        typeof body.method === "string" ? body.method.trim() : "";
+      const reference =
+        typeof body.reference === "string" ? body.reference.trim() : null;
+      const transactionId =
+        typeof body.transactionId === "string"
+          ? body.transactionId.trim()
+          : null;
+      const notes =
+        typeof body.notes === "string" ? body.notes.trim() : null;
+
+      const VALID_METHODS = [
+        "CASH",
+        "BANK_TRANSFER",
+        "MOBILE_BANKING",
+        "CARD",
+        "CHEQUE",
+        "OTHER",
+      ] as const;
+
+      const errors: string[] = [];
+
+      if (!invoiceId) {
+        errors.push("invoiceId is required");
+      }
+
+      if (!VALID_METHODS.includes(method as (typeof VALID_METHODS)[number])) {
+        errors.push(
+          "method is required and must be CASH, BANK_TRANSFER, MOBILE_BANKING, CARD, CHEQUE, or OTHER"
+        );
+      }
+
+      if (!Number.isFinite(amount) || amount <= 0) {
+        errors.push("amount must be a positive number");
+      }
+
+      if (errors.length > 0) {
+        res.status(400).json({ error: "Validation failed", details: errors });
+        return;
+      }
+
+      // Verify invoice ownership at database level (IDOR guard)
+      const invoice = await prisma.crmInvoice.findFirst({
+        where: { id: invoiceId, tenantId: tenant.id },
+        select: {
+          id: true,
+          amount: true,
+          paidAmount: true,
+          status: true,
+        },
+      });
+
+      if (!invoice) {
+        res.status(404).json({ error: "Invoice not found" });
+        return;
+      }
+
+      const remaining =
+        Number(invoice.amount) - Number(invoice.paidAmount);
+      if (amount > remaining + 0.0001) {
+        res.status(400).json({
+          error: "Validation failed",
+          details: ["amount exceeds remaining invoice balance"],
+        });
+        return;
+      }
+
+      // Create PENDING payment record only — do not modify invoice or create collection
+      const payment = await prisma.crmPayment.create({
+        data: {
+          invoiceId: invoice.id,
+          amount,
+          method: method as
+            | "CASH"
+            | "BANK_TRANSFER"
+            | "MOBILE_BANKING"
+            | "CARD"
+            | "CHEQUE"
+            | "OTHER",
+          status: "PENDING",
+          transactionId,
+          reference,
+          notes,
+        },
+      });
+
+      res.status(201).json({
+        payment: {
+          id: payment.id,
+          invoiceId: payment.invoiceId,
+          amount: toMoneyString(payment.amount),
+          method: String(payment.method),
+          status: String(payment.status),
+          transactionId: payment.transactionId,
+          reference: payment.reference,
+          notes: payment.notes,
+          paidAt: payment.paidAt,
+          createdAt: payment.createdAt,
+          updatedAt: payment.updatedAt,
+        },
+        message: "Payment initiated. Status: PENDING.",
+      });
+    } catch {
       res.status(500).json({ error: "Internal server error" });
     }
   }

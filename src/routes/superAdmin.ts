@@ -2105,3 +2105,336 @@ superAdminRouter.delete("/units/:id", requireAuth, requireRole("ADMIN"), async (
     res.status(500).json({ error: "Internal server error" });
   }
 });
+
+// ==========================================
+// INVOICE / PAYMENT MANAGEMENT
+// ==========================================
+
+// GET /api/super-admin/invoices — List all platform invoices with pagination and filters
+superAdminRouter.get("/invoices", requireAuth, requireRole("ADMIN"), async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const skip = (page - 1) * limit;
+
+    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    const tenantId = typeof req.query.tenantId === "string" ? req.query.tenantId : undefined;
+    const propertyId = typeof req.query.propertyId === "string" ? req.query.propertyId : undefined;
+    const invoiceNumber = typeof req.query.invoiceNumber === "string" ? req.query.invoiceNumber : undefined;
+    const fromDateRaw = typeof req.query.fromDate === "string" ? req.query.fromDate : undefined;
+    const toDateRaw = typeof req.query.toDate === "string" ? req.query.toDate : undefined;
+    const search =
+      typeof req.query.search === "string" && req.query.search.trim().length > 0
+        ? req.query.search.trim()
+        : undefined;
+
+    const where: Record<string, unknown> = {};
+    if (status) where.status = status;
+    if (tenantId) where.tenantId = tenantId;
+    if (propertyId) where.propertyId = propertyId;
+    if (invoiceNumber) where.invoiceNumber = invoiceNumber;
+    const issueDateFilter: Record<string, unknown> = {};
+    if (fromDateRaw) {
+      const fromDate = new Date(fromDateRaw);
+      if (!Number.isNaN(fromDate.getTime())) issueDateFilter.gte = fromDate;
+    }
+    if (toDateRaw) {
+      const toDate = new Date(toDateRaw);
+      if (!Number.isNaN(toDate.getTime())) issueDateFilter.lte = toDate;
+    }
+    if (Object.keys(issueDateFilter).length > 0) where.issueDate = issueDateFilter;
+    if (search) {
+      where.OR = [
+        { invoiceNumber: { contains: search, mode: "insensitive" } },
+        { title: { contains: search, mode: "insensitive" } },
+      ];
+    }
+
+    const [invoices, total] = await Promise.all([
+      prisma.crmInvoice.findMany({
+        where,
+        include: {
+          tenant: { select: { id: true, name: true, email: true, phone: true, status: true } },
+          property: { select: { id: true, name: true, address: true, city: true } },
+          lease: { select: { id: true, startDate: true, endDate: true, status: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.crmInvoice.count({ where }),
+    ]);
+
+    const items = invoices.map((inv) => ({
+      id: inv.id,
+      invoiceNumber: inv.invoiceNumber,
+      title: inv.title,
+      description: inv.description,
+      amount: toMoneyString(inv.amount),
+      paidAmount: toMoneyString(inv.paidAmount),
+      outstandingAmount: toMoneyString(Number(inv.amount) - Number(inv.paidAmount)),
+      status: String(inv.status),
+      issueDate: inv.issueDate,
+      dueDate: inv.dueDate,
+      notes: inv.notes,
+      createdAt: inv.createdAt,
+      updatedAt: inv.updatedAt,
+      tenant: inv.tenant ? {
+        id: inv.tenant.id,
+        name: inv.tenant.name,
+        email: inv.tenant.email,
+        phone: inv.tenant.phone,
+        status: inv.tenant.status,
+      } : null,
+      property: inv.property ? {
+        id: inv.property.id,
+        name: inv.property.name,
+        address: inv.property.address,
+        city: inv.property.city,
+      } : null,
+      lease: inv.lease ? {
+        id: inv.lease.id,
+        startDate: inv.lease.startDate,
+        endDate: inv.lease.endDate,
+        status: inv.lease.status,
+      } : null,
+    }));
+
+    res.status(200).json({
+      invoices: items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// GET /api/super-admin/invoices/:id — Single invoice detail with payments and collections
+superAdminRouter.get("/invoices/:id", requireAuth, requireRole("ADMIN"), async (req, res) => {
+  try {
+    const id = getRouteId(req, res);
+    if (id === null) return;
+
+    const invoice = await prisma.crmInvoice.findUnique({
+      where: { id },
+      include: {
+        tenant: { select: { id: true, name: true, email: true, phone: true, status: true } },
+        property: { select: { id: true, name: true, address: true, city: true } },
+        lease: { select: { id: true, startDate: true, endDate: true, monthlyRent: true, status: true } },
+        payments: {
+          select: {
+            id: true,
+            amount: true,
+            method: true,
+            status: true,
+            transactionId: true,
+            reference: true,
+            paidAt: true,
+            notes: true,
+            createdAt: true,
+          },
+          orderBy: { paidAt: "desc" },
+        },
+        collections: {
+          select: {
+            id: true,
+            amount: true,
+            reference: true,
+            collectedAt: true,
+            notes: true,
+            collectedBy: { select: { id: true, name: true, email: true } },
+          },
+          orderBy: { collectedAt: "desc" },
+        },
+      },
+    });
+
+    if (!invoice) {
+      return res.status(404).json({ error: "Invoice not found" });
+    }
+
+    const outstanding = Number(invoice.amount) - Number(invoice.paidAmount);
+
+    res.status(200).json({
+      invoice: {
+        id: invoice.id,
+        invoiceNumber: invoice.invoiceNumber,
+        title: invoice.title,
+        description: invoice.description,
+        amount: toMoneyString(invoice.amount),
+        paidAmount: toMoneyString(invoice.paidAmount),
+        outstandingAmount: toMoneyString(outstanding),
+        status: String(invoice.status),
+        issueDate: invoice.issueDate,
+        dueDate: invoice.dueDate,
+        notes: invoice.notes,
+        createdAt: invoice.createdAt,
+        updatedAt: invoice.updatedAt,
+        tenant: invoice.tenant ? {
+          id: invoice.tenant.id,
+          name: invoice.tenant.name,
+          email: invoice.tenant.email,
+          phone: invoice.tenant.phone,
+          status: invoice.tenant.status,
+        } : null,
+        property: invoice.property ? {
+          id: invoice.property.id,
+          name: invoice.property.name,
+          address: invoice.property.address,
+          city: invoice.property.city,
+        } : null,
+        lease: invoice.lease ? {
+          id: invoice.lease.id,
+          startDate: invoice.lease.startDate,
+          endDate: invoice.lease.endDate,
+          monthlyRent: toMoneyString(invoice.lease.monthlyRent),
+          status: invoice.lease.status,
+        } : null,
+        payments: invoice.payments.map((p) => ({
+          id: p.id,
+          amount: toMoneyString(p.amount),
+          method: String(p.method),
+          status: String(p.status),
+          transactionId: p.transactionId,
+          reference: p.reference,
+          paidAt: p.paidAt,
+          notes: p.notes,
+          createdAt: p.createdAt,
+        })),
+        collections: invoice.collections.map((c) => ({
+          id: c.id,
+          amount: toMoneyString(c.amount),
+          reference: c.reference,
+          collectedAt: c.collectedAt,
+          notes: c.notes,
+          collectedBy: c.collectedBy ? {
+            id: c.collectedBy.id,
+            name: c.collectedBy.name,
+            email: c.collectedBy.email,
+          } : null,
+        })),
+      },
+    });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});
+
+// GET /api/super-admin/payments — List all platform payments with pagination and filters
+superAdminRouter.get("/payments", requireAuth, requireRole("ADMIN"), async (req, res) => {
+  try {
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const skip = (page - 1) * limit;
+
+    const status = typeof req.query.status === "string" ? req.query.status : undefined;
+    const method = typeof req.query.method === "string" ? req.query.method : undefined;
+    const invoiceId = typeof req.query.invoiceId === "string" ? req.query.invoiceId : undefined;
+    const tenantId = typeof req.query.tenantId === "string" ? req.query.tenantId : undefined;
+    const fromDateRaw = typeof req.query.fromDate === "string" ? req.query.fromDate : undefined;
+    const toDateRaw = typeof req.query.toDate === "string" ? req.query.toDate : undefined;
+
+    const where: Record<string, unknown> = {};
+    if (status) where.status = status;
+    if (method) where.method = method;
+    if (invoiceId) where.invoiceId = invoiceId;
+    if (tenantId) {
+      where.invoice = { tenantId };
+    }
+    const paidAtFilter: Record<string, unknown> = {};
+    if (fromDateRaw) {
+      const fromDate = new Date(fromDateRaw);
+      if (!Number.isNaN(fromDate.getTime())) paidAtFilter.gte = fromDate;
+    }
+    if (toDateRaw) {
+      const toDate = new Date(toDateRaw);
+      if (!Number.isNaN(toDate.getTime())) paidAtFilter.lte = toDate;
+    }
+    if (Object.keys(paidAtFilter).length > 0) where.paidAt = paidAtFilter;
+
+    const [payments, total] = await Promise.all([
+      prisma.crmPayment.findMany({
+        where,
+        include: {
+          invoice: {
+            select: {
+              id: true,
+              invoiceNumber: true,
+              title: true,
+              amount: true,
+              paidAmount: true,
+              status: true,
+              dueDate: true,
+              tenantId: true,
+              propertyId: true,
+              tenant: {
+                select: { id: true, name: true, email: true, phone: true, status: true },
+              },
+              property: {
+                select: { id: true, name: true, address: true, city: true },
+              },
+            },
+          },
+        },
+        orderBy: { paidAt: "desc" },
+        skip,
+        take: limit,
+      }),
+      prisma.crmPayment.count({ where }),
+    ]);
+
+    const items = payments.map((p) => ({
+      id: p.id,
+      invoiceId: p.invoiceId,
+      invoiceNumber: p.invoice.invoiceNumber,
+      invoiceTitle: p.invoice.title,
+      amount: toMoneyString(p.amount),
+      method: String(p.method),
+      status: String(p.status),
+      transactionId: p.transactionId,
+      reference: p.reference,
+      paidAt: p.paidAt,
+      notes: p.notes,
+      createdAt: p.createdAt,
+      updatedAt: p.updatedAt,
+      invoice: {
+        id: p.invoice.id,
+        invoiceNumber: p.invoice.invoiceNumber,
+        title: p.invoice.title,
+        amount: toMoneyString(p.invoice.amount),
+        paidAmount: toMoneyString(p.invoice.paidAmount),
+        outstandingAmount: toMoneyString(Number(p.invoice.amount) - Number(p.invoice.paidAmount)),
+        status: String(p.invoice.status),
+        dueDate: p.invoice.dueDate,
+        tenantId: p.invoice.tenantId,
+        propertyId: p.invoice.propertyId,
+      },
+      tenant: p.invoice.tenant ? {
+        id: p.invoice.tenant.id,
+        name: p.invoice.tenant.name,
+        email: p.invoice.tenant.email,
+        phone: p.invoice.tenant.phone,
+        status: p.invoice.tenant.status,
+      } : null,
+      property: p.invoice.property ? {
+        id: p.invoice.property.id,
+        name: p.invoice.property.name,
+        address: p.invoice.property.address,
+        city: p.invoice.property.city,
+      } : null,
+    }));
+
+    res.status(200).json({
+      payments: items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    });
+  } catch {
+    res.status(500).json({ error: "Internal server error" });
+  }
+});

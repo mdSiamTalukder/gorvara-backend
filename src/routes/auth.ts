@@ -92,22 +92,35 @@ authRouter.post("/login", async (req, res) => {
     });
 
     const refreshed = await prisma.user.findUnique({ where: { id: user.id } });
-    res.status(200).json({ user: toSafeUser(refreshed ?? user) });
+    // `token` lets independent (cross-origin) clients call the API with
+    // `Authorization: Bearer <token>`; the session cookie is still set so
+    // existing cookie-based clients keep working unchanged.
+    res.status(200).json({ user: toSafeUser(refreshed ?? user), token });
   } catch {
     res.status(401).json({ error: "Invalid email or password" });
   }
 });
 
 authRouter.post("/logout", (req, res) => {
-  const token =
+  // Revoke the bearer token if one was sent (independent frontends),
+  // and always revoke the session cookie token (existing clients).
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    typeof authHeader === "string" && authHeader.startsWith("Bearer ")
+      ? authHeader.slice("Bearer ".length).trim()
+      : null;
+  if (bearerToken) {
+    revokeSessionToken(bearerToken);
+  }
+  const cookieToken =
     typeof req.cookies?.[process.env.AUTH_COOKIE_NAME ?? "gorvara_session"] ===
     "string"
       ? (req.cookies[
           process.env.AUTH_COOKIE_NAME ?? "gorvara_session"
         ] as string)
       : null;
-  if (token) {
-    revokeSessionToken(token);
+  if (cookieToken) {
+    revokeSessionToken(cookieToken);
   }
   clearSessionCookie(res);
   res.status(200).json({ message: "Logged out" });

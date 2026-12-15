@@ -476,6 +476,87 @@ landlordRouter.get("/lease-templates", requireAuth, requireRole("LANDLORD"), asy
   res.status(200).json({ templates: items, total: items.length });
 });
 
+landlordRouter.get("/lease-templates/:id", requireAuth, requireRole("LANDLORD"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+    const landlord = await resolveOwnLandlord(req.user.id);
+    if (!landlord) return res.status(403).json({ error: "Landlord profile not linked" });
+    const template = await prisma.crmLeaseTemplate.findFirst({ where: { id: String(req.params.id), createdBy: req.user.id } });
+    if (!template) return res.status(404).json({ error: "Lease template not found" });
+    res.status(200).json({ template });
+  } catch { res.status(500).json({ error: "Internal server error" }); }
+});
+
+landlordRouter.post("/lease-templates", requireAuth, requireRole("LANDLORD"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+    const landlord = await resolveOwnLandlord(req.user.id);
+    if (!landlord) return res.status(403).json({ error: "Landlord profile not linked" });
+    const body = req.body as Record<string, unknown>;
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const content = typeof body.content === "string" ? body.content.trim() : "";
+    const leaseDuration = typeof body.leaseDuration === "number" ? body.leaseDuration : NaN;
+    const description = typeof body.description === "string" ? body.description : null;
+    const isActive = typeof body.isActive === "boolean" ? body.isActive : true;
+    if (!name || !content || !Number.isFinite(leaseDuration) || leaseDuration < 1) {
+      return res.status(400).json({ error: "Validation failed", details: ["name, content, and leaseDuration (>=1) are required"] });
+    }
+    const template = await prisma.crmLeaseTemplate.create({
+      data: {
+        name,
+        content,
+        leaseDuration,
+        description,
+        isActive,
+        createdBy: req.user.id,
+      },
+    });
+    res.status(201).json({ template });
+  } catch { res.status(500).json({ error: "Internal server error" }); }
+});
+
+landlordRouter.patch("/lease-templates/:id", requireAuth, requireRole("LANDLORD"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+    const landlord = await resolveOwnLandlord(req.user.id);
+    if (!landlord) return res.status(403).json({ error: "Landlord profile not linked" });
+    const existing = await prisma.crmLeaseTemplate.findFirst({ where: { id: String(req.params.id), createdBy: req.user.id } });
+    if (!existing) return res.status(404).json({ error: "Lease template not found" });
+    const body = req.body as Record<string, unknown>;
+    const data: Record<string, unknown> = {};
+    if (typeof body.name === "string") data.name = body.name.trim();
+    if (typeof body.content === "string") data.content = body.content.trim();
+    if (typeof body.description === "string") data.description = body.description;
+    if (typeof body.leaseDuration === "number") {
+      if (!Number.isFinite(body.leaseDuration) || body.leaseDuration < 1) {
+        return res.status(400).json({ error: "Validation failed", details: ["leaseDuration must be >= 1"] });
+      }
+      data.leaseDuration = body.leaseDuration;
+    }
+    if (typeof body.isActive === "boolean") data.isActive = body.isActive;
+    if (Object.keys(data).length === 0) {
+      return res.status(400).json({ error: "Validation failed", details: ["at least one field to update is required"] });
+    }
+    const template = await prisma.crmLeaseTemplate.update({
+      where: { id: existing.id },
+      data,
+    });
+    res.status(200).json({ template });
+  } catch { res.status(500).json({ error: "Internal server error" }); }
+});
+
+landlordRouter.delete("/lease-templates/:id", requireAuth, requireRole("LANDLORD"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+    const landlord = await resolveOwnLandlord(req.user.id);
+    if (!landlord) return res.status(403).json({ error: "Landlord profile not linked" });
+    const existing = await prisma.crmLeaseTemplate.findFirst({ where: { id: String(req.params.id), createdBy: req.user.id } });
+    if (!existing) return res.status(404).json({ error: "Lease template not found" });
+    await prisma.crmLeaseTemplate.delete({ where: { id: existing.id } });
+    res.status(200).json({ success: true });
+  } catch { res.status(500).json({ error: "Internal server error" }); }
+});
+
 // Invoices
 landlordRouter.get("/invoices", requireAuth, requireRole("LANDLORD"), async (req, res) => {
   try {
@@ -636,6 +717,112 @@ landlordRouter.post("/invoices", requireAuth, requireRole("LANDLORD"), async (re
       },
     });
     res.status(201).json({ invoice });
+  } catch { res.status(500).json({ error: "Internal server error" }); }
+});
+
+// Payments list
+landlordRouter.get("/payments", requireAuth, requireRole("LANDLORD"), async (req, res) => {
+  try {
+    if (!req.user) return res.status(401).json({ error: "Authentication required" });
+    const landlord = await resolveOwnLandlord(req.user.id);
+    if (!landlord) return res.status(403).json({ error: "Landlord profile not linked" });
+
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 20));
+    const skip = (page - 1) * limit;
+
+    const status = typeof req.query.status === "string" && req.query.status.length > 0 ? req.query.status : undefined;
+    const method = typeof req.query.method === "string" && req.query.method.length > 0 ? req.query.method : undefined;
+    const fromDateRaw = typeof req.query.fromDate === "string" ? req.query.fromDate : undefined;
+    const toDateRaw = typeof req.query.toDate === "string" ? req.query.toDate : undefined;
+
+    const where: Record<string, unknown> = {
+      invoice: { property: { ownerId: landlord.id } },
+    };
+    if (status) where.status = status;
+    if (method) where.method = method;
+    const paidAtFilter: Record<string, unknown> = {};
+    if (fromDateRaw) {
+      const fromDate = new Date(fromDateRaw);
+      if (!Number.isNaN(fromDate.getTime())) paidAtFilter.gte = fromDate;
+    }
+    if (toDateRaw) {
+      const toDate = new Date(toDateRaw);
+      if (!Number.isNaN(toDate.getTime())) paidAtFilter.lte = toDate;
+    }
+    if (Object.keys(paidAtFilter).length > 0) where.paidAt = paidAtFilter;
+
+    const [payments, total] = await Promise.all([
+      prisma.crmPayment.findMany({
+        where,
+        orderBy: { paidAt: "desc" },
+        skip,
+        take: limit,
+        include: {
+          invoice: {
+            select: {
+              id: true,
+              invoiceNumber: true,
+              title: true,
+              propertyId: true,
+              tenantId: true,
+              property: {
+                select: {
+                  id: true,
+                  name: true,
+                  address: true,
+                  city: true,
+                },
+              },
+              tenant: {
+                select: {
+                  id: true,
+                  name: true,
+                  phone: true,
+                  email: true,
+                },
+              },
+            },
+          },
+        },
+      }),
+      prisma.crmPayment.count({ where }),
+    ]);
+
+    const items = payments.map((p) => ({
+      id: p.id,
+      invoiceId: p.invoiceId,
+      invoiceNumber: p.invoice.invoiceNumber,
+      invoiceTitle: p.invoice.title,
+      amount: toMoneyString(p.amount),
+      method: String(p.method),
+      status: String(p.status),
+      transactionId: p.transactionId,
+      reference: p.reference,
+      paidAt: p.paidAt,
+      notes: p.notes,
+      createdAt: p.createdAt,
+      tenant: {
+        id: p.invoice.tenant.id,
+        name: p.invoice.tenant.name,
+        phone: p.invoice.tenant.phone,
+        email: p.invoice.tenant.email,
+      },
+      property: {
+        id: p.invoice.property.id,
+        name: p.invoice.property.name,
+        address: p.invoice.property.address,
+        city: p.invoice.property.city,
+      },
+    }));
+
+    res.status(200).json({
+      payments: items,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+    });
   } catch { res.status(500).json({ error: "Internal server error" }); }
 });
 
